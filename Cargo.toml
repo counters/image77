@@ -1,0 +1,9 @@
+[package]
+name = "image77"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", features = ["native-file-dialog"] }
