@@ -25,6 +25,12 @@ cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test
 ```
 
+## Project layout
+
+- `src/main.rs` — entrypoint and module declarations.
+- `src/app.rs` — application state, folder-picker handlers, startup wiring, and tests.
+- `src/view.rs` — pure view function and presentational helpers.
+
 ## Rune dependency
 
 The Rune version is pinned in `Cargo.toml` and `.rune-pin.json`:
