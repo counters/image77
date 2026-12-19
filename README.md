@@ -27,9 +27,11 @@ cargo test
 
 ## Project layout
 
-- `src/main.rs` — entrypoint and module declarations.
-- `src/app.rs` — application state, folder-picker handlers, startup wiring, and tests.
+- `src/lib.rs` — library root exporting `app` and `view`.
+- `src/main.rs` — thin binary entrypoint calling `image77::app::start()`.
+- `src/app.rs` — application state, folder-picker handlers, startup wiring, and unit tests.
 - `src/view.rs` — pure view function and presentational helpers.
+- `tests/folder_picker.rs` — Runtime integration tests for the full folder-picker flow.
 
 ## Rune dependency
 

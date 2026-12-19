@@ -1,10 +1,7 @@
-//! Minimal Rune desktop app: an "Open folder" button backed by the native folder picker.
+//! Minimal Rune desktop app binary entrypoint.
 
 #![forbid(unsafe_code)]
 
-mod app;
-mod view;
-
 fn main() {
-    app::start();
+    image77::app::start();
 }

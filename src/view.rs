@@ -5,7 +5,8 @@ use rune::{Align, Color, Cursor, Cx, El, col, el, text};
 
 use crate::app::{State, request_folder};
 
-pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
+/// Renders the application screen from the current state.
+pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
     let accent = tok::accent(0, dark);
