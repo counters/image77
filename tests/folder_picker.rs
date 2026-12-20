@@ -1,13 +1,24 @@
-//! Integration tests for the full Rune view and folder-picker flow.
+//! Integration tests for the Rune view, folder picker, and browser flow.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use image77::app::{State, WINDOW_SIZE};
+use image77::app::{ExifState, State, WINDOW_SIZE, poll};
+use image77::directory::format_size;
+use image77::tree::row_key as tree_row_key;
 use image77::view::view;
 use rune::{Env, FileDialogKind, Key, KeyEvent, Mods, Runtime};
 
+const PNG_1X1: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x04, 0x00, 0x00, 0x00, 0xb5, 0x1c, 0x0c,
+    0x02, 0x00, 0x00, 0x00, 0x0b, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x64, 0xf8, 0x0f, 0x00,
+    0x01, 0x05, 0x01, 0x01, 0x27, 0x18, 0xe3, 0x66, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44,
+    0xae, 0x42, 0x60, 0x82,
+];
+
 fn runtime(dark: bool) -> Runtime<State> {
-    Runtime::new(
+    let mut rt = Runtime::new(
         State::default(),
         view,
         WINDOW_SIZE,
@@ -15,16 +26,220 @@ fn runtime(dark: bool) -> Runtime<State> {
             system_dark: dark,
             scale: 1.0,
         },
-    )
+    );
+    rt.poll = Some(poll);
+    rt
 }
 
-fn tap_open_folder(rt: &mut Runtime<State>) {
+fn tap(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt
-        .find("open-folder")
-        .expect("Open folder button must be present");
+        .find(key)
+        .unwrap_or_else(|| panic!("{key} must be present"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
     rt.frame(0.0);
+}
+
+fn wait_until(rt: &mut Runtime<State>, mut ready: impl FnMut(&State) -> bool) {
+    for _ in 0..400 {
+        rt.frame(0.0);
+        if ready(&rt.state) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for background work");
+}
+
+fn element_text(rt: &Runtime<State>, key: &str) -> Option<String> {
+    rt.elements()
+        .into_iter()
+        .find(|element| element.key.as_deref() == Some(key))
+        .and_then(|element| element.text)
+}
+
+fn wait_for_text(rt: &mut Runtime<State>, key: &str, needle: &str) {
+    for _ in 0..400 {
+        rt.frame(0.0);
+        if element_text(rt, key).is_some_and(|text| text.contains(needle)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for {needle:?} in {key}");
+}
+
+fn wait_for_element(rt: &mut Runtime<State>, key: &str) {
+    for _ in 0..400 {
+        rt.frame(0.0);
+        if rt.find(key).is_some() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for element {key}");
+}
+
+fn open_key_dialog(rt: &mut Runtime<State>, path: &std::path::Path) {
+    rt.frame(0.0);
+    tap(rt, "open-folder");
+    rt.resolve_file_dialog(Some(path.to_path_buf())).unwrap();
+    wait_until(rt, |state| state.current_files().is_some());
+    rt.frame(0.0);
+}
+
+fn double_tap(rt: &mut Runtime<State>, key: &str) {
+    for _ in 0..2 {
+        let (x, y) = rt
+            .find(key)
+            .unwrap_or_else(|| panic!("{key} must be present"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.0);
+    }
+}
+
+fn key_event(key: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        mods: Mods::default(),
+    }
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffff_u32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut chunk = Vec::new();
+    chunk.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    chunk.extend_from_slice(kind);
+    chunk.extend_from_slice(data);
+    let mut crc_input = Vec::from(*kind);
+    crc_input.extend_from_slice(data);
+    chunk.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+    chunk
+}
+
+fn png_with_exif(tiff: &[u8]) -> Vec<u8> {
+    let mut png = Vec::from(&PNG_1X1[..33]);
+    png.extend_from_slice(&png_chunk(b"eXIf", tiff));
+    png.extend_from_slice(&PNG_1X1[33..]);
+    png
+}
+
+enum ExifValue {
+    Short(u16),
+    Long(u32),
+    Ascii(&'static str),
+    Rational(u32, u32),
+}
+
+fn append_ifd(bytes: &mut Vec<u8>, entries: &[(u16, ExifValue)], next_ifd: u32) -> usize {
+    let start = bytes.len();
+    let ifd_size = 2 + entries.len() * 12 + 4;
+    let mut extra_cursor = start + ifd_size;
+    let mut extra = Vec::new();
+    bytes.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+    for (tag, value) in entries {
+        let (typ, count, inline, data): (u16, u32, Option<[u8; 4]>, Vec<u8>) = match value {
+            ExifValue::Short(value) => {
+                let mut inline = [0u8; 4];
+                inline[..2].copy_from_slice(&value.to_le_bytes());
+                (3, 1, Some(inline), Vec::new())
+            }
+            ExifValue::Long(value) => (4, 1, Some(value.to_le_bytes()), Vec::new()),
+            ExifValue::Ascii(text) => {
+                let mut data = text.as_bytes().to_vec();
+                data.push(0);
+                let count = data.len() as u32;
+                (2, count, None, data)
+            }
+            ExifValue::Rational(num, den) => {
+                let mut data = Vec::new();
+                data.extend_from_slice(&num.to_le_bytes());
+                data.extend_from_slice(&den.to_le_bytes());
+                (5, 1, None, data)
+            }
+        };
+        bytes.extend_from_slice(&tag.to_le_bytes());
+        bytes.extend_from_slice(&typ.to_le_bytes());
+        bytes.extend_from_slice(&count.to_le_bytes());
+        if let Some(inline) = inline {
+            bytes.extend_from_slice(&inline);
+        } else {
+            bytes.extend_from_slice(&(extra_cursor as u32).to_le_bytes());
+            extra.extend_from_slice(&data);
+            extra_cursor += data.len();
+        }
+    }
+    bytes.extend_from_slice(&next_ifd.to_le_bytes());
+    bytes.extend_from_slice(&extra);
+    start
+}
+
+fn sample_exif_tiff() -> Vec<u8> {
+    let mut tiff = Vec::new();
+    tiff.extend_from_slice(b"II");
+    tiff.extend_from_slice(&42u16.to_le_bytes());
+    tiff.extend_from_slice(&8u32.to_le_bytes());
+    let ifd0 = append_ifd(
+        &mut tiff,
+        &[
+            (0x010F, ExifValue::Ascii("Acme")),
+            (0x0110, ExifValue::Ascii("Acme Camera X")),
+            (0x8769, ExifValue::Long(0)),
+        ],
+        0,
+    );
+    let exif_ifd = tiff.len();
+    tiff[ifd0 + 2 + 2 * 12 + 8..ifd0 + 2 + 2 * 12 + 12]
+        .copy_from_slice(&(exif_ifd as u32).to_le_bytes());
+    append_ifd(
+        &mut tiff,
+        &[
+            (0x829A, ExifValue::Rational(1, 125)),
+            (0x829D, ExifValue::Rational(28, 10)),
+            (0x8827, ExifValue::Short(400)),
+            (0x9003, ExifValue::Ascii("2024:05:06 07:08:09")),
+            (0x920A, ExifValue::Rational(50, 1)),
+            (0xA002, ExifValue::Long(1)),
+            (0xA003, ExifValue::Long(1)),
+            (0xA434, ExifValue::Ascii("Acme 50mm")),
+        ],
+        0,
+    );
+    tiff
+}
+
+struct TempFolder {
+    path: PathBuf,
+}
+
+impl TempFolder {
+    fn new(test: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("image77-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self { path }
+    }
+}
+
+impl Drop for TempFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
 }
 
 #[test]
@@ -33,8 +248,9 @@ fn button_opens_folder_dialog_and_shows_the_chosen_path() {
     rt.frame(0.0);
     assert!(rt.state.selected.is_none());
     assert!(rt.find("selection").is_none());
+    assert!(rt.find("change-folder").is_none());
 
-    tap_open_folder(&mut rt);
+    tap(&mut rt, "open-folder");
 
     let (kind, _) = rt.file_dialog().expect("button must request a file dialog");
     assert_eq!(kind, FileDialogKind::Folder);
@@ -50,6 +266,8 @@ fn button_opens_folder_dialog_and_shows_the_chosen_path() {
     assert!(!rt.state.picking);
     assert!(rt.file_dialog().is_none());
     assert!(rt.find("selected-path").is_some());
+    assert!(rt.find("change-folder").is_some());
+    assert!(rt.find("open-folder").is_none());
 }
 
 #[test]
@@ -57,12 +275,12 @@ fn cancel_keeps_the_previous_selection() {
     let mut rt = runtime(false);
     rt.frame(0.0);
 
-    tap_open_folder(&mut rt);
+    tap(&mut rt, "open-folder");
     let chosen = PathBuf::from("/tmp/photo-library");
     rt.resolve_file_dialog(Some(chosen.clone())).unwrap();
     rt.frame(0.0);
 
-    tap_open_folder(&mut rt);
+    tap(&mut rt, "change-folder");
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.0);
@@ -71,6 +289,7 @@ fn cancel_keeps_the_previous_selection() {
     assert!(rt.state.error.is_none());
     assert!(!rt.state.picking);
     assert!(rt.file_dialog().is_none());
+    assert!(rt.find("change-folder").is_some());
 }
 
 #[test]
@@ -80,7 +299,7 @@ fn cancel_keeps_the_previous_error() {
     rt.frame(0.0);
     assert!(rt.find("error").is_some());
 
-    tap_open_folder(&mut rt);
+    tap(&mut rt, "open-folder");
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.0);
@@ -109,4 +328,245 @@ fn focused_button_opens_the_dialog_with_return() {
         Some(FileDialogKind::Folder)
     );
     assert!(rt.state.picking);
+}
+
+#[test]
+fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
+    let folder = TempFolder::new("browser");
+    let nested = folder.path.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    let image = folder.path.join("a.png");
+    let raw = folder.path.join("shot.CR3");
+    std::fs::write(&image, PNG_1X1).unwrap();
+    std::fs::write(&raw, [0u8; 8]).unwrap();
+    std::fs::write(folder.path.join("notes.txt"), b"ignored").unwrap();
+    let nested_image = nested.join("sub.png");
+    std::fs::write(&nested_image, PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    rt.frame(0.0);
+    tap(&mut rt, "open-folder");
+    rt.resolve_file_dialog(Some(folder.path.clone())).unwrap();
+    wait_until(&mut rt, |state| state.current_files().is_some());
+    rt.frame(0.0);
+
+    assert!(rt.find("change-folder").is_some());
+    assert!(rt.find("selected-path").is_some());
+    assert!(rt.find(&tree_row_key(&folder.path)).is_some());
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+
+    let labels: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.label)
+        .collect();
+    assert!(labels.iter().any(|label| label == "a.png, Image"));
+    assert!(labels.iter().any(|label| label == "shot.CR3, RAW"));
+    assert!(!labels.iter().any(|label| label.contains("notes.txt")));
+
+    let texts: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter_map(|element| element.text)
+        .collect();
+    assert!(texts.iter().any(|text| text == "RAW"));
+    assert!(texts.iter().any(|text| text == "CR3"));
+
+    tap(&mut rt, &tree_row_key(&nested));
+    wait_until(&mut rt, |state| {
+        state
+            .current_files()
+            .is_some_and(|files| files.len() == 1 && files[0].name == "sub.png")
+    });
+    rt.frame(0.0);
+    assert!(rt.find("selected-path").is_some());
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.label.as_deref() == Some("sub.png, Image"))
+    );
+
+    tap(&mut rt, &tree_row_key(&folder.path));
+    wait_until(&mut rt, |state| {
+        state.current_files().is_some_and(|files| files.len() == 2)
+    });
+    rt.frame(0.0);
+
+    tap(&mut rt, &image77::tree::file_key(&image));
+    rt.frame(0.0);
+    assert_eq!(rt.state.selected_file.as_deref(), Some(image.as_path()));
+
+    tap(&mut rt, &image77::tree::file_key(&raw));
+    rt.frame(0.0);
+    assert_eq!(rt.state.selected_file.as_deref(), Some(raw.as_path()));
+}
+
+#[test]
+fn failed_folder_read_is_shown_without_overwriting_the_selection() {
+    let missing = PathBuf::from("/tmp/image77-folder-that-does-not-exist");
+    let mut rt = runtime(false);
+    rt.frame(0.0);
+    tap(&mut rt, "open-folder");
+    rt.resolve_file_dialog(Some(missing.clone())).unwrap();
+    wait_until(&mut rt, |state| {
+        matches!(
+            state.current_state(),
+            Some(image77::tree::LoadState::Failed(_))
+        )
+    });
+    rt.frame(0.0);
+
+    assert_eq!(rt.state.selected.as_deref(), Some(missing.as_path()));
+    assert!(rt.state.error.is_none());
+    assert!(rt.find("thumb-error").is_some());
+    assert!(rt.find("change-folder").is_some());
+}
+
+#[test]
+fn single_click_shows_image_details_in_the_status_bar() {
+    let folder = TempFolder::new("status-bar");
+    let image = folder.path.join("a.png");
+    let raw = folder.path.join("shot.CR3");
+    std::fs::write(&image, PNG_1X1).unwrap();
+    std::fs::write(&raw, [0u8; 8]).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    assert_eq!(element_text(&rt, "status-text").as_deref(), Some("2 items"));
+
+    tap(&mut rt, &image77::tree::file_key(&image));
+    rt.frame(0.0);
+    let details = element_text(&rt, "status-text").expect("status details must be shown");
+    assert!(details.contains("a.png"), "{details}");
+    assert!(
+        details.contains(&format_size(PNG_1X1.len() as u64)),
+        "{details}"
+    );
+    assert!(details.contains("PNG image"), "{details}");
+    wait_for_text(&mut rt, "status-text", "1 \u{00d7} 1 px");
+    let details = element_text(&rt, "status-text").unwrap();
+    assert!(details.contains("1 \u{00d7} 1 px"), "{details}");
+    let status = rt
+        .elements()
+        .into_iter()
+        .find(|element| element.role == "status")
+        .expect("status bar must have an accessible status role");
+    assert_eq!(status.label.as_deref(), Some(details.as_str()));
+
+    tap(&mut rt, &image77::tree::file_key(&raw));
+    rt.frame(0.0);
+    let details = element_text(&rt, "status-text").expect("RAW details must be shown");
+    assert!(details.contains("shot.CR3"), "{details}");
+    assert!(details.contains(&format_size(8)), "{details}");
+    assert!(details.contains("CR3 RAW"), "{details}");
+    assert!(!details.contains("px"), "{details}");
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.text.as_deref() == Some("RAW"))
+    );
+}
+
+#[test]
+fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
+    let folder = TempFolder::new("viewer");
+    let image = folder.path.join("photo.png");
+    let raw = folder.path.join("shot.CR3");
+    std::fs::write(&image, png_with_exif(&sample_exif_tiff())).unwrap();
+    std::fs::write(&raw, [0u8; 8]).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+
+    let image_key = image77::tree::file_key(&image);
+    double_tap(&mut rt, &image_key);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(image.as_path())
+    );
+    assert!(rt.find("viewer").is_some());
+    assert!(rt.find("viewer-back").is_some());
+    assert!(rt.find("viewer-panel").is_some());
+    assert!(rt.find("viewer-exif").is_some());
+    assert!(rt.find("status-bar").is_none());
+    assert!(rt.find("change-folder").is_none());
+
+    wait_until(&mut rt, |state| {
+        matches!(
+            state.viewer.as_ref().map(|viewer| &viewer.exif),
+            Some(ExifState::Ready(_))
+        )
+    });
+    wait_for_text(&mut rt, "exif-camera", "Acme Camera X");
+    assert_eq!(element_text(&rt, "exif-lens").as_deref(), Some("Acme 50mm"));
+    assert_eq!(
+        element_text(&rt, "exif-date").as_deref(),
+        Some("2024-05-06 07:08:09")
+    );
+    assert_eq!(
+        element_text(&rt, "exif-exposure").as_deref(),
+        Some("1/125 s")
+    );
+    assert_eq!(element_text(&rt, "exif-aperture").as_deref(), Some("f/2.8"));
+    assert_eq!(element_text(&rt, "exif-iso").as_deref(), Some("ISO 400"));
+    assert_eq!(element_text(&rt, "exif-focal").as_deref(), Some("50 mm"));
+    wait_for_text(&mut rt, "viewer-dimensions", "1 \u{00d7} 1 px");
+    wait_for_element(&mut rt, "viewer-image");
+
+    tap(&mut rt, "viewer-back");
+    assert!(rt.state.viewer.is_none());
+    assert!(rt.find("status-bar").is_some());
+    assert!(rt.find("change-folder").is_some());
+
+    rt.update(|_, tx| tx.focus(image_key.clone(), true));
+    rt.frame(0.0);
+    rt.key(key_event(Key::Enter));
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(image.as_path())
+    );
+    rt.key(key_event(Key::Backspace));
+    rt.frame(0.0);
+    assert!(rt.state.viewer.is_none());
+
+    rt.update(|_, tx| tx.focus(image_key, true));
+    rt.frame(0.0);
+    rt.key(key_event(Key::Enter));
+    rt.frame(0.0);
+    assert!(rt.state.viewer.is_some());
+    rt.key(key_event(Key::Escape));
+    rt.frame(0.0);
+    assert!(rt.state.viewer.is_none());
+
+    let raw_key = image77::tree::file_key(&raw);
+    rt.update(|_, tx| tx.focus(raw_key, true));
+    rt.frame(0.0);
+    rt.key(key_event(Key::Enter));
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(raw.as_path())
+    );
+    wait_until(&mut rt, |state| {
+        matches!(
+            state.viewer.as_ref().map(|viewer| &viewer.exif),
+            Some(ExifState::Ready(_))
+        )
+    });
+    rt.frame(0.0);
+    assert!(rt.find("viewer-image").is_none());
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.text.as_deref() == Some("Preview is not supported yet"))
+    );
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.text.as_deref() == Some("No EXIF metadata"))
+    );
+    rt.key(key_event(Key::Escape));
+    rt.frame(0.0);
+    assert!(rt.state.viewer.is_none());
 }

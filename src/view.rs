@@ -1,7 +1,13 @@
-//! Pure view function and presentational helpers.
+//! Pure view function and screen composition.
+
+mod directory_tree;
+mod status_bar;
+mod thumbnails;
+mod toolbar;
+mod viewer;
 
 use rune::tok::{self, type_};
-use rune::{Align, Color, Cursor, Cx, El, col, el, text};
+use rune::{Align, Color, Cursor, Cx, El, col, el, row, text};
 
 use crate::app::{State, request_folder};
 
@@ -9,6 +15,41 @@ use crate::app::{State, request_folder};
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
+    match (&s.selected, &s.viewer) {
+        (Some(_), Some(viewer)) => {
+            let scale = cx.env().scale;
+            let window_size = cx.window_size();
+            viewer::viewer(s, viewer, &t, dark, scale, window_size)
+        }
+        (Some(root), None) => {
+            let scale = cx.env().scale;
+            let toolbar = toolbar::toolbar(s, root, &t, dark);
+            let sidebar = directory_tree::directory_tree(s, &t, dark);
+            let thumbnails = thumbnails::thumbnails(s, &t, dark, scale);
+            let status = status_bar::status_bar(s, &t);
+            col()
+                .key("browser")
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .fill(t.bg)
+                .child(toolbar)
+                .child(
+                    row()
+                        .key("browser-body")
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .child(sidebar)
+                        .child(thumbnails),
+                )
+                .child(status)
+        }
+        (None, _) => start_screen(s, &t, dark),
+    }
+}
+
+fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
     let accent = tok::accent(0, dark);
     let button_fill = if s.picking {
         accent.alpha(0.55)
@@ -73,28 +114,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .align(Align::Center)
                 .max_w(520.0)
                 .wrap(),
-        );
-    } else if let Some(path) = &s.selected {
-        screen = screen.child(
-            col()
-                .key("selection")
-                .items_center()
-                .gap(4.0)
-                .child(
-                    text("Selected folder")
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
-                )
-                .child(
-                    text(path.display().to_string())
-                        .key("selected-path")
-                        .font(type_::BODY)
-                        .color(t.text)
-                        .align(Align::Center)
-                        .max_w(520.0)
-                        .truncate_middle()
-                        .selectable(true),
-                ),
         );
     }
 
