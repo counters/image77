@@ -11,14 +11,7 @@ use crate::directory::{FileKind, ImageFile, extension_label, format_modified, fo
 use crate::exif::ExifData;
 
 /// Builds the fullscreen viewer screen for the current image.
-pub fn viewer(
-    s: &State,
-    viewer: &Viewer,
-    t: &tok::Theme,
-    dark: bool,
-    scale: f32,
-    window_size: (f32, f32),
-) -> El {
+pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f32)) -> El {
     let accent = tok::accent(0, dark);
     let back = el()
         .key("viewer-back")
@@ -63,16 +56,9 @@ pub fn viewer(
                 .truncate_middle(),
         );
 
+    let [box_w, box_h] = viewer_image_box(window_size);
     let image = match viewer.file.kind {
-        FileKind::Image => {
-            let [box_w, box_h] = viewer_image_box(window_size);
-            Some((
-                s.cache
-                    .file_resized(&viewer.file.path, [box_w, box_h], scale, SurfaceFit::Fit),
-                box_w,
-                box_h,
-            ))
-        }
+        FileKind::Image => viewer.image.as_ref().map(|image| (image, box_w, box_h)),
         FileKind::Raw => None,
     };
     let dimensions = image
@@ -124,7 +110,7 @@ pub fn viewer(
         )
 }
 
-fn image_preview(viewer: &Viewer, image: Option<(Image, f32, f32)>, t: &tok::Theme) -> El {
+fn image_preview(viewer: &Viewer, image: Option<(&Image, f32, f32)>, t: &tok::Theme) -> El {
     match image {
         None => raw_placeholder(&viewer.file, t),
         Some((image, box_w, box_h)) => {
