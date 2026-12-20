@@ -423,6 +423,33 @@ fn failed_folder_read_is_shown_without_overwriting_the_selection() {
 }
 
 #[test]
+fn thumbnail_previews_are_retained_until_decoded() {
+    let folder = TempFolder::new("thumbnail-retained");
+    let image = folder.path.join("a.png");
+    std::fs::write(&image, PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    wait_until(&mut rt, |state| state.current_files().is_some());
+    rt.frame(0.0);
+
+    wait_until(&mut rt, |state| {
+        state
+            .previews
+            .get(&image)
+            .is_some_and(|entry| entry.done && entry.image.is_ready())
+    });
+
+    let entry = rt
+        .state
+        .previews
+        .get(&image)
+        .expect("preview entry must exist");
+    assert!(entry.done);
+    assert!(entry.image.is_ready());
+}
+
+#[test]
 fn single_click_shows_image_details_in_the_status_bar() {
     let folder = TempFolder::new("status-bar");
     let image = folder.path.join("a.png");

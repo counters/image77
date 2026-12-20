@@ -187,21 +187,24 @@ fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {
     box_el
 }
 
-fn image_thumbnail(s: &State, file: &ImageFile, t: &tok::Theme, scale: f32) -> El {
-    let image = s
-        .cache
-        .file_resized(&file.path, [THUMB_W, THUMB_H], scale, SurfaceFit::Fit);
-    if image.is_ready() {
+fn image_thumbnail(s: &State, file: &ImageFile, t: &tok::Theme, _scale: f32) -> El {
+    let Some(entry) = s.preview_entry(&file.path) else {
+        return message_box("Loading\u{2026}", t);
+    };
+    if !entry.done {
+        return message_box("Loading\u{2026}", t);
+    }
+    if entry.image.is_ready() {
         el().w(THUMB_W)
             .h(THUMB_H)
             .radius(tok::radius::SM)
             .clip_rounded(tok::radius::SM)
             .fill(t.control_track)
-            .pixels_fit(image.pixels(), SurfaceFit::Fit)
+            .pixels_fit(entry.image.pixels(), SurfaceFit::Fit)
             .a11y_hidden()
-    } else if image.error().is_some() {
+    } else if entry.image.error().is_some() {
         message_box(
-            if image.is_not_found() {
+            if entry.image.is_not_found() {
                 "Not found"
             } else {
                 "No preview"

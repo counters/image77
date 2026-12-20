@@ -1,5 +1,6 @@
 //! Application state, folder-picker handlers, background directory loads, and startup wiring.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -12,6 +13,7 @@ use crate::directory::{self, FileKind, ImageFile};
 use crate::exif::{self, ExifData};
 use crate::tree::{LoadState, Tree};
 use crate::view;
+use crate::view::thumbnails::{THUMB_H, THUMB_W};
 
 const TITLE: &str = "image77";
 
@@ -50,6 +52,14 @@ struct ExifResult {
     path: PathBuf,
     request_id: u64,
     result: Result<ExifData, String>,
+}
+
+/// Retained thumbnail preview for one image file.
+pub struct PreviewEntry {
+    /// The cached image handle; keeping it alive holds the decode request.
+    pub image: Image,
+    /// Whether decoding has finished (successfully or with an error).
+    pub done: bool,
 }
 
 /// Background loading state of EXIF metadata for the fullscreen viewer.
@@ -99,6 +109,8 @@ pub struct State {
     pub selected_file: Option<PathBuf>,
     selected_image: Option<(PathBuf, Image)>,
     selected_image_ready: bool,
+    /// Retained thumbnail previews for the image files of the current folder.
+    pub previews: HashMap<PathBuf, PreviewEntry>,
     /// Fullscreen viewer, when an image is open.
     pub viewer: Option<Viewer>,
     /// Image cache used by thumbnails; replaced with a UI-waking cache by [`setup`].
@@ -124,6 +136,7 @@ impl Default for State {
             selected_file: None,
             selected_image: None,
             selected_image_ready: true,
+            previews: HashMap::new(),
             viewer: None,
             cache: ImageCache::new(waker.clone()),
             waker,
@@ -166,6 +179,11 @@ impl State {
         let (path, image) = self.selected_image.as_ref()?;
         (path == selected).then_some(image)
     }
+
+    /// Returns the retained preview entry for a path, if any.
+    pub fn preview_entry(&self, path: &Path) -> Option<&PreviewEntry> {
+        self.previews.get(path)
+    }
 }
 
 /// Starts the Rune desktop application.
@@ -203,6 +221,7 @@ pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
             changed = true;
         }
     }
+    changed |= refresh_previews(state);
     let selected_ready = state
         .selected_image
         .as_ref()
@@ -218,6 +237,45 @@ pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
             .is_none_or(|image| image.is_ready() || image.error().is_some());
         if viewer.image_ready != viewer_ready {
             viewer.image_ready = viewer_ready;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Retains thumbnail previews for the image files of the current folder
+/// and reports when any preview becomes ready or fails.
+fn refresh_previews(state: &mut State) -> bool {
+    let mut changed = false;
+    let image_paths: Vec<PathBuf> = state
+        .current_files()
+        .into_iter()
+        .flatten()
+        .filter(|file| file.kind == FileKind::Image)
+        .map(|file| file.path.clone())
+        .collect();
+    for path in image_paths {
+        if state.previews.contains_key(&path) {
+            continue;
+        }
+        let image = state
+            .cache
+            .file_resized(&path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
+        state
+            .previews
+            .insert(path, PreviewEntry { image, done: false });
+        changed = true;
+    }
+    let current: HashSet<PathBuf> = state
+        .current_files()
+        .into_iter()
+        .flatten()
+        .map(|file| file.path.clone())
+        .collect();
+    state.previews.retain(|path, _| current.contains(path));
+    for entry in state.previews.values_mut() {
+        if !entry.done && (entry.image.is_ready() || entry.image.error().is_some()) {
+            entry.done = true;
             changed = true;
         }
     }
@@ -246,6 +304,7 @@ fn apply_folder_result(state: &mut State, result: FileDialogResult) {
             state.error = None;
             state.selected_file = None;
             state.selected_image = None;
+            state.previews.clear();
             state.viewer = None;
             state.tree = Some(Tree::new(path.clone()));
             start_load(state, path);

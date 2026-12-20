@@ -2,7 +2,7 @@
 
 mod directory_tree;
 mod status_bar;
-mod thumbnails;
+pub(crate) mod thumbnails;
 mod toolbar;
 mod viewer;
 
