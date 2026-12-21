@@ -1,0 +1,26 @@
+# image77
+
+A minimal native cross-platform desktop app built with [Rune](https://github.com/anomalyco/rune)
+for Windows, macOS, and Linux. It starts with an empty screen and an **Open folder** button; the
+button opens the system folder picker and the selected path or an error message appears below it.
+Cancelling leaves the screen unchanged.
+
+After a folder is chosen, the app shows a browser: a directory tree on the left and a grid of
+thumbnails on the right. Clicking a file shows its details in the status bar (name, size,
+modification date, type, and image dimensions once decoded). Double-clicking (or pressing `Enter`
+on a focused thumbnail) opens the image fullscreen, with file parameters and EXIF metadata in a
+scrollable panel; `Escape` or `Backspace` closes it. Unsupported RAW files show a placeholder with
+the **RAW** label instead of being passed to the image decoder. Changing the window size rescales
+the layout without re-decoding images.
+
+## Run
+
+```sh
+cargo run
+```
+
+The button also works from the keyboard: `Tab` focuses it, and `Space` or `Enter` opens the dialog.
+On Linux a running XDG Desktop Portal service is required for the folder picker.
+
+Developer notes (requirements, checks, project layout, pinned Rune revision, headless and live
+inspection) are in [DEV.md](DEV.md).
