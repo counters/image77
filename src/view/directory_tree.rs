@@ -1,9 +1,14 @@
 //! Left sidebar directory tree.
 
-use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, Key, ScrollSpec, col, row, text};
+use std::path::Path;
 
-use crate::app::{State, activate_tree_dir, collapse_tree_dir, expand_tree_dir};
+use rune::tok::{self, type_};
+use rune::{Color, Cursor, El, Key, ScrollSpec, Tx, col, row, text};
+
+use crate::app::{
+    State, collapse_tree_dir, expand_tree_dir, move_tree_selection, select_parent_tree_dir,
+    toggle_tree_dir,
+};
 use crate::tree::{self, Row};
 
 const SIDEBAR_WIDTH: f32 = 240.0;
@@ -35,6 +40,12 @@ pub fn directory_tree(s: &State, t: &tok::Theme, dark: bool) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .scroll(ScrollSpec::default())
         .child(rows)
+}
+
+fn focus_tree_row(tx: &mut Tx, path: &Path) {
+    let key = tree::row_key(path);
+    tx.focus(key.clone(), true);
+    tx.scroll_into_view(key);
 }
 
 fn tree_row(s: &State, entry: &Row, t: &tok::Theme, accent: Color) -> El {
@@ -79,24 +90,33 @@ fn tree_row(s: &State, entry: &Row, t: &tok::Theme, accent: Color) -> El {
         .focus_selected(selected)
         .focusable(true)
         .press_on_return()
-        .on_press(move |s: &mut State| activate_tree_dir(s, press_path.clone()))
+        .on_press(move |s: &mut State| toggle_tree_dir(s, press_path.clone()))
         .on_key(move |s: &mut State, ev, tx| match ev.key {
+            Key::Up => {
+                if let Some(target) = move_tree_selection(s, &key_path, -1) {
+                    focus_tree_row(tx, &target);
+                }
+                true
+            }
+            Key::Down => {
+                if let Some(target) = move_tree_selection(s, &key_path, 1) {
+                    focus_tree_row(tx, &target);
+                }
+                true
+            }
             Key::Right => {
                 expand_tree_dir(s, &key_path);
                 true
             }
             Key::Left => {
-                if let Some(tree) = s.tree() {
-                    let expanded = tree
-                        .node(&key_path)
-                        .is_some_and(|node| node.expanded && node.has_children());
-                    if expanded {
-                        collapse_tree_dir(s, &key_path);
-                    } else if let Some(parent) = key_path.parent()
-                        && s.tree().is_some_and(|tree| tree.node(parent).is_some())
-                    {
-                        tx.focus(tree::row_key(parent), true);
-                    }
+                let expanded = s
+                    .tree()
+                    .and_then(|tree| tree.node(&key_path))
+                    .is_some_and(|node| node.expanded && node.has_children());
+                if expanded {
+                    collapse_tree_dir(s, &key_path);
+                } else if let Some(parent) = select_parent_tree_dir(s, &key_path) {
+                    focus_tree_row(tx, &parent);
                 }
                 true
             }

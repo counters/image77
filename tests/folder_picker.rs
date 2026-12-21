@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use image77::app::{ExifState, State, WINDOW_SIZE, poll};
 use image77::directory::format_size;
-use image77::tree::row_key as tree_row_key;
+use image77::tree::{LoadState, row_key as tree_row_key};
 use image77::view::view;
 use rune::{Env, FileDialogKind, Key, KeyEvent, Mods, Runtime};
 
@@ -104,6 +104,21 @@ fn key_event(key: Key) -> KeyEvent {
         key,
         mods: Mods::default(),
     }
+}
+
+fn press_key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(key_event(key));
+    rt.frame(0.0);
+}
+
+/// Moves the pointer to the center of `key` and lets the hover handlers settle.
+fn hover_element(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("{key} must be present"));
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    rt.frame(0.0);
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -402,6 +417,205 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
 }
 
 #[test]
+fn clicking_a_directory_toggles_its_children() {
+    let folder = TempFolder::new("tree-toggle");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(folder.path.join("root.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+
+    tap(&mut rt, &tree_row_key(&nested));
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+
+    tap(&mut rt, &tree_row_key(&nested));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&nested).is_some_and(|node| !node.expanded))
+    );
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+
+    tap(&mut rt, &tree_row_key(&nested));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+
+    tap(&mut rt, &tree_row_key(&folder.path));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_none());
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    assert!(
+        rt.state
+            .current_files()
+            .is_some_and(|files| files.len() == 1 && files[0].name == "root.png")
+    );
+
+    tap(&mut rt, &tree_row_key(&folder.path));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+}
+
+#[test]
+fn arrow_keys_navigate_expand_and_collapse_tree_directories() {
+    let folder = TempFolder::new("tree-keys");
+    let alpha = folder.path.join("alpha");
+    let deep = alpha.join("deep");
+    let beta = folder.path.join("beta");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::create_dir_all(&beta).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    let root_key = tree_row_key(&folder.path);
+    rt.update(|_, tx| tx.focus(root_key, true));
+    rt.frame(0.0);
+
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(alpha.as_path())
+    );
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(beta.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(alpha.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Right);
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&alpha)
+                .is_some_and(|node| node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(deep.as_path())
+    );
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(beta.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(alpha.as_path())
+    );
+
+    press_key(&mut rt, Key::Left);
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&alpha).is_some_and(|node| !node.expanded))
+    );
+    press_key(&mut rt, Key::Right);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+
+    press_key(&mut rt, Key::Left);
+    press_key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    press_key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+}
+
+#[test]
+fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
+    let folder = TempFolder::new("tree-scroll");
+    for index in 0..30 {
+        std::fs::create_dir_all(folder.path.join(format!("dir-{index:02}"))).unwrap();
+    }
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    assert!(
+        rt.scroll_max_f64("sidebar")
+            .is_some_and(|(_, max_y)| max_y > 0.0)
+    );
+
+    let expected = rt
+        .state
+        .tree()
+        .and_then(|tree| tree.visible_rows().get(25).map(|row| row.path.clone()))
+        .expect("folder must contain 30 visible child rows");
+    rt.update(|_, tx| tx.focus(tree_row_key(&folder.path), true));
+    rt.frame(0.0);
+    for _ in 0..25 {
+        press_key(&mut rt, Key::Down);
+    }
+    for _ in 0..30 {
+        if rt
+            .scroll_offset_f64("sidebar")
+            .is_some_and(|(_, offset_y)| offset_y > 0.0)
+        {
+            break;
+        }
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(expected.as_path())
+    );
+    assert!(
+        rt.scroll_offset_f64("sidebar")
+            .is_some_and(|(_, offset_y)| offset_y > 0.0)
+    );
+}
+
+#[test]
 fn failed_folder_read_is_shown_without_overwriting_the_selection() {
     let missing = PathBuf::from("/tmp/image77-folder-that-does-not-exist");
     let mut rt = runtime(false);
@@ -596,4 +810,84 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     rt.key(key_event(Key::Escape));
     rt.frame(0.0);
     assert!(rt.state.viewer.is_none());
+}
+
+#[test]
+fn viewer_arrows_and_buttons_navigate_without_wrapping() {
+    let folder = TempFolder::new("viewer-navigation");
+    for name in ["a.png", "b.png", "c.png"] {
+        std::fs::write(folder.path.join(name), PNG_1X1).unwrap();
+    }
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    let files = rt
+        .state
+        .current_files()
+        .expect("folder must be loaded")
+        .to_vec();
+    assert_eq!(files.len(), 3);
+    let first = files[0].clone();
+    let middle = files[1].clone();
+    let last = files[2].clone();
+
+    double_tap(&mut rt, &image77::tree::file_key(&middle.path));
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(middle.path.as_path())
+    );
+
+    // The navigation buttons stay hidden until the pointer hovers the image frame.
+    assert!(rt.find("viewer-previous").is_none());
+    assert!(rt.find("viewer-next").is_none());
+
+    // Arrow keys work while the buttons are hidden and do not wrap at the edges.
+    press_key(&mut rt, Key::Right);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(last.path.as_path())
+    );
+    press_key(&mut rt, Key::Right);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(last.path.as_path())
+    );
+
+    // Hovering reveals only the directions that have a neighbor file.
+    hover_element(&mut rt, "viewer-image-frame");
+    assert!(rt.find("viewer-previous").is_some());
+    assert!(rt.find("viewer-next").is_none());
+
+    tap(&mut rt, "viewer-previous");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(middle.path.as_path())
+    );
+    assert!(rt.find("viewer-previous").is_some());
+    assert!(rt.find("viewer-next").is_some());
+
+    press_key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(first.path.as_path())
+    );
+    assert!(rt.find("viewer-previous").is_none());
+    assert!(rt.find("viewer-next").is_some());
+
+    tap(&mut rt, "viewer-next");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(middle.path.as_path())
+    );
+    tap(&mut rt, "viewer-next");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(last.path.as_path())
+    );
+    assert!(rt.find("viewer-next").is_none());
+
+    // Moving the pointer away from the image frame hides the buttons again.
+    hover_element(&mut rt, "viewer-toolbar");
+    assert!(rt.find("viewer-previous").is_none());
+    assert!(rt.find("viewer-next").is_none());
 }

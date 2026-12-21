@@ -1,4 +1,4 @@
-# image77
+# Image77
 
 A minimal native cross-platform desktop app built with [Rune](https://github.com/anomalyco/rune)
 for Windows, macOS, and Linux. It starts with an empty screen and an **Open folder** button; the

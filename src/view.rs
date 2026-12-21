@@ -16,9 +16,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
     match (&s.selected, &s.viewer) {
-        (Some(_), Some(viewer)) => {
+        (Some(_), Some(_)) => {
             let window_size = cx.window_size();
-            viewer::viewer(viewer, &t, dark, window_size)
+            viewer::viewer(s, &t, dark, window_size)
         }
         (Some(root), None) => {
             let scale = cx.env().scale;
