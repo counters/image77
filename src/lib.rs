@@ -1,4 +1,4 @@
-//! image77 application library: state, directory browsing, view, and startup wiring.
+//! Image77 application library: state, directory browsing, view, and startup wiring.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]

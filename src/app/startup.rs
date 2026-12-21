@@ -7,7 +7,7 @@ use crate::view;
 use super::loading::poll;
 use super::state::State;
 
-const TITLE: &str = "image77";
+const TITLE: &str = "Image77";
 
 /// Default window size in logical points.
 pub const WINDOW_SIZE: (f32, f32) = (960.0, 640.0);

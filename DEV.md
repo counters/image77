@@ -1,4 +1,4 @@
-# Developer notes
+# Image77 — Developer notes
 
 ## Requirements
 
