@@ -1,0 +1,71 @@
+//! Folder picker requests and result handling.
+
+use rune::{FileDialogOptions, FileDialogResult, Tx};
+
+use crate::tree::Tree;
+
+use super::loading::start_load;
+use super::state::State;
+
+pub(crate) fn request_folder(state: &mut State, tx: &mut Tx) {
+    if state.picking {
+        return;
+    }
+    state.picking = true;
+    tx.open_folder(
+        FileDialogOptions {
+            title: "Open folder".into(),
+            ..Default::default()
+        },
+        |state: &mut State, result, _| apply_folder_result(state, result),
+    );
+}
+
+fn apply_folder_result(state: &mut State, result: FileDialogResult) {
+    state.picking = false;
+    match result {
+        Ok(Some(path)) => {
+            state.selected = Some(path.clone());
+            state.error = None;
+            state.selected_file = None;
+            state.selected_image = None;
+            state.previews.clear();
+            state.viewer = None;
+            state.tree = Some(Tree::new(path.clone()));
+            start_load(state, path);
+        }
+        Ok(None) => {}
+        Err(error) => state.error = Some(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::FileDialogError;
+    use std::path::PathBuf;
+
+    #[test]
+    fn picker_errors_are_reported_without_losing_the_selection() {
+        let mut state = State {
+            picking: true,
+            ..State::default()
+        };
+        let chosen = PathBuf::from("/tmp/photo-library");
+
+        apply_folder_result(&mut state, Ok(Some(chosen.clone())));
+        assert_eq!(state.selected, Some(chosen.clone()));
+        assert!(!state.picking);
+        assert!(state.tree.is_some());
+
+        state.picking = true;
+        apply_folder_result(
+            &mut state,
+            Err(FileDialogError("portal unavailable".into())),
+        );
+
+        assert_eq!(state.selected, Some(chosen));
+        assert_eq!(state.error.as_deref(), Some("portal unavailable"));
+        assert!(!state.picking);
+    }
+}
