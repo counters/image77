@@ -6,4 +6,4 @@ rust-version = "1.100.1"
 publish = false
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "47f3650542e1af633b1dba6a31fd75ee0bf7401a", features = ["native-file-dialog"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "02ea753afa308bac4fef10902babe9bd97935cd1", features = ["native-file-dialog"] }
