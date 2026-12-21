@@ -10,6 +10,59 @@ use crate::exif;
 use super::startup::WINDOW_SIZE;
 use super::state::{ExifResult, ExifState, State, Viewer, viewer_image_box};
 
+#[derive(Clone, Copy)]
+enum ViewerDirection {
+    Previous,
+    Next,
+}
+
+fn viewer_position(state: &State) -> Option<(usize, usize)> {
+    let viewer = state.viewer.as_ref()?;
+    let files = state.current_files()?;
+    let index = files
+        .iter()
+        .position(|file| file.path.as_path() == viewer.path())?;
+    Some((index, files.len()))
+}
+
+fn adjacent_viewer_path(state: &State, direction: ViewerDirection) -> Option<PathBuf> {
+    let (index, len) = viewer_position(state)?;
+    let target = match direction {
+        ViewerDirection::Previous => index.checked_sub(1),
+        ViewerDirection::Next => index.checked_add(1),
+    };
+    let target = target.filter(|target| *target < len)?;
+    let files = state.current_files()?;
+    Some(files.get(target)?.path.clone())
+}
+
+/// Returns whether the viewer has a previous or next file in the current folder.
+pub(crate) fn viewer_navigation(state: &State) -> (bool, bool) {
+    let Some((index, len)) = viewer_position(state) else {
+        return (false, false);
+    };
+    let previous = index.checked_sub(1).is_some();
+    let next = index.checked_add(1).is_some_and(|next| next < len);
+    (previous, next)
+}
+
+fn navigate_viewer(state: &mut State, direction: ViewerDirection) {
+    let Some(path) = adjacent_viewer_path(state, direction) else {
+        return;
+    };
+    open_viewer(state, path);
+}
+
+/// Opens the previous file in the fullscreen viewer, when it exists.
+pub(crate) fn previous_viewer(state: &mut State) {
+    navigate_viewer(state, ViewerDirection::Previous);
+}
+
+/// Opens the next file in the fullscreen viewer, when it exists.
+pub(crate) fn next_viewer(state: &mut State) {
+    navigate_viewer(state, ViewerDirection::Next);
+}
+
 /// Decoded preview size used to read the selected image's dimensions.
 const STATUS_PREVIEW_MAX_PX: f32 = 140.0;
 

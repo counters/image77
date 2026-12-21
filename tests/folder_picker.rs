@@ -801,3 +801,89 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     rt.frame(0.0);
     assert!(rt.state.viewer.is_none());
 }
+
+#[test]
+fn viewer_arrows_and_buttons_navigate_without_wrapping() {
+    let folder = TempFolder::new("viewer-navigation");
+    for name in ["a.png", "b.png", "c.png"] {
+        std::fs::write(folder.path.join(name), PNG_1X1).unwrap();
+    }
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    let files = rt
+        .state
+        .current_files()
+        .expect("folder must be loaded")
+        .to_vec();
+    assert_eq!(files.len(), 3);
+    let first = files[0].clone();
+    let middle = files[1].clone();
+    let last = files[2].clone();
+
+    double_tap(&mut rt, &image77::tree::file_key(&middle.path));
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(middle.path.as_path())
+    );
+
+    press_key(&mut rt, Key::Right);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(last.path.as_path())
+    );
+    press_key(&mut rt, Key::Right);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(last.path.as_path())
+    );
+
+    tap(&mut rt, "viewer-previous");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(middle.path.as_path())
+    );
+
+    press_key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(first.path.as_path())
+    );
+    press_key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(first.path.as_path())
+    );
+    tap(&mut rt, "viewer-previous");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(first.path.as_path())
+    );
+
+    tap(&mut rt, "viewer-next");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(middle.path.as_path())
+    );
+    tap(&mut rt, "viewer-previous");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(first.path.as_path())
+    );
+
+    tap(&mut rt, "viewer-next");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(middle.path.as_path())
+    );
+    tap(&mut rt, "viewer-next");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(last.path.as_path())
+    );
+    tap(&mut rt, "viewer-next");
+    assert_eq!(
+        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        Some(last.path.as_path())
+    );
+}

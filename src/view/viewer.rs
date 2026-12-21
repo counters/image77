@@ -5,14 +5,22 @@ use rune::{Color, Cursor, El, Image, Key, Mods, ScrollSpec, SurfaceFit, col, el,
 
 use crate::app::{
     ExifState, State, VIEWER_IMAGE_PADDING, VIEWER_PANEL_W, VIEWER_TOOLBAR_H, Viewer, close_viewer,
-    viewer_image_box,
+    next_viewer, previous_viewer, viewer_image_box, viewer_navigation,
 };
 use crate::directory::{FileKind, ImageFile, extension_label, format_modified, format_size};
 use crate::exif::ExifData;
 
+const NAVIGATION_BUTTON_W: f32 = 44.0;
+const NAVIGATION_BUTTON_H: f32 = 36.0;
+const NAVIGATION_GAP: f32 = 12.0;
+
 /// Builds the fullscreen viewer screen for the current image.
-pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f32)) -> El {
+pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)) -> El {
+    let Some(viewer) = state.viewer.as_ref() else {
+        return el();
+    };
     let accent = tok::accent(0, dark);
+    let (has_previous, has_next) = viewer_navigation(state);
     let back = el()
         .key("viewer-back")
         .role("button")
@@ -36,6 +44,25 @@ pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f3
                 .color(Color::WHITE),
         );
 
+    let previous = navigation_button(
+        "viewer-previous",
+        "Previous image",
+        "\u{2190}",
+        has_previous,
+        accent,
+        t,
+        previous_viewer,
+    );
+    let next = navigation_button(
+        "viewer-next",
+        "Next image",
+        "\u{2192}",
+        has_next,
+        accent,
+        t,
+        next_viewer,
+    );
+
     let header = row()
         .key("viewer-toolbar")
         .w_full()
@@ -57,6 +84,7 @@ pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f3
         );
 
     let [box_w, box_h] = viewer_image_box(window_size);
+    let box_w = (box_w - 2.0 * (NAVIGATION_BUTTON_W + NAVIGATION_GAP)).max(120.0);
     let image = match viewer.file.kind {
         FileKind::Image => viewer.image.as_ref().map(|image| (image, box_w, box_h)),
         FileKind::Raw => None,
@@ -70,6 +98,16 @@ pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f3
             _ => None,
         });
 
+    let image_content = row()
+        .key("viewer-image-content")
+        .w_full()
+        .h_full()
+        .items_center()
+        .gap(NAVIGATION_GAP)
+        .child(previous)
+        .child(image_preview(viewer, image, t))
+        .child(next);
+
     let image_area = col()
         .key("viewer-image-area")
         .grow(1.0)
@@ -79,7 +117,7 @@ pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f3
         .center()
         .padding(VIEWER_IMAGE_PADDING)
         .fill(t.bg)
-        .child(image_preview(viewer, image, t));
+        .child(image_content);
 
     let panel = metadata_panel(viewer, dimensions, t);
 
@@ -91,11 +129,23 @@ pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f3
         .fill(t.bg)
         .on_escape(|s: &mut State, _| close_viewer(s))
         .key_layer(|s: &mut State, ev, _| {
-            if ev.mods == Mods::default() && matches!(ev.key, Key::Escape | Key::Backspace) {
-                close_viewer(s);
-                true
-            } else {
-                false
+            if ev.mods != Mods::default() {
+                return false;
+            }
+            match ev.key {
+                Key::Escape | Key::Backspace => {
+                    close_viewer(s);
+                    true
+                }
+                Key::Left => {
+                    previous_viewer(s);
+                    true
+                }
+                Key::Right => {
+                    next_viewer(s);
+                    true
+                }
+                _ => false,
             }
         })
         .child(header)
@@ -108,6 +158,55 @@ pub fn viewer(viewer: &Viewer, t: &tok::Theme, dark: bool, window_size: (f32, f3
                 .child(image_area)
                 .child(panel),
         )
+}
+
+fn navigation_button(
+    key: &'static str,
+    label: &'static str,
+    symbol: &'static str,
+    enabled: bool,
+    accent: Color,
+    t: &tok::Theme,
+    handler: fn(&mut State),
+) -> El {
+    let mut button = el()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .disabled(!enabled)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .center()
+        .w(NAVIGATION_BUTTON_W)
+        .h(NAVIGATION_BUTTON_H)
+        .radius(tok::radius::MD)
+        .fill(if enabled { accent } else { t.control_off })
+        .hover_fill(if enabled {
+            accent.mix(Color::WHITE, 0.14)
+        } else {
+            t.control_off
+        })
+        .press_fill(if enabled {
+            accent.mix(Color::BLACK, 0.12)
+        } else {
+            t.control_off
+        })
+        .focus_ring(3.0, 3.0, accent.alpha(0.45))
+        .child(
+            text(symbol)
+                .a11y_hidden()
+                .font(type_::TITLE)
+                .color(if enabled {
+                    Color::WHITE
+                } else {
+                    t.text_secondary
+                }),
+        );
+    if enabled {
+        button = button.on_press(handler);
+    }
+    button
 }
 
 fn image_preview(viewer: &Viewer, image: Option<(&Image, f32, f32)>, t: &tok::Theme) -> El {
