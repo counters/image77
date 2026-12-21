@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use image77::app::{ExifState, State, WINDOW_SIZE, poll};
 use image77::directory::format_size;
-use image77::tree::row_key as tree_row_key;
+use image77::tree::{LoadState, row_key as tree_row_key};
 use image77::view::view;
 use rune::{Env, FileDialogKind, Key, KeyEvent, Mods, Runtime};
 
@@ -104,6 +104,11 @@ fn key_event(key: Key) -> KeyEvent {
         key,
         mods: Mods::default(),
     }
+}
+
+fn press_key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(key_event(key));
+    rt.frame(0.0);
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -399,6 +404,205 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
     tap(&mut rt, &image77::tree::file_key(&raw));
     rt.frame(0.0);
     assert_eq!(rt.state.selected_file.as_deref(), Some(raw.as_path()));
+}
+
+#[test]
+fn clicking_a_directory_toggles_its_children() {
+    let folder = TempFolder::new("tree-toggle");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(folder.path.join("root.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+
+    tap(&mut rt, &tree_row_key(&nested));
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+
+    tap(&mut rt, &tree_row_key(&nested));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&nested).is_some_and(|node| !node.expanded))
+    );
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+
+    tap(&mut rt, &tree_row_key(&nested));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+
+    tap(&mut rt, &tree_row_key(&folder.path));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_none());
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    assert!(
+        rt.state
+            .current_files()
+            .is_some_and(|files| files.len() == 1 && files[0].name == "root.png")
+    );
+
+    tap(&mut rt, &tree_row_key(&folder.path));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+}
+
+#[test]
+fn arrow_keys_navigate_expand_and_collapse_tree_directories() {
+    let folder = TempFolder::new("tree-keys");
+    let alpha = folder.path.join("alpha");
+    let deep = alpha.join("deep");
+    let beta = folder.path.join("beta");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::create_dir_all(&beta).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    let root_key = tree_row_key(&folder.path);
+    rt.update(|_, tx| tx.focus(root_key, true));
+    rt.frame(0.0);
+
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(alpha.as_path())
+    );
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(beta.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(alpha.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+
+    press_key(&mut rt, Key::Down);
+    press_key(&mut rt, Key::Right);
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&alpha)
+                .is_some_and(|node| node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(deep.as_path())
+    );
+    press_key(&mut rt, Key::Down);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(beta.as_path())
+    );
+    press_key(&mut rt, Key::Up);
+    press_key(&mut rt, Key::Up);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(alpha.as_path())
+    );
+
+    press_key(&mut rt, Key::Left);
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&alpha).is_some_and(|node| !node.expanded))
+    );
+    press_key(&mut rt, Key::Right);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+
+    press_key(&mut rt, Key::Left);
+    press_key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    press_key(&mut rt, Key::Left);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+}
+
+#[test]
+fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
+    let folder = TempFolder::new("tree-scroll");
+    for index in 0..30 {
+        std::fs::create_dir_all(folder.path.join(format!("dir-{index:02}"))).unwrap();
+    }
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    assert!(
+        rt.scroll_max_f64("sidebar")
+            .is_some_and(|(_, max_y)| max_y > 0.0)
+    );
+
+    let expected = rt
+        .state
+        .tree()
+        .and_then(|tree| tree.visible_rows().get(25).map(|row| row.path.clone()))
+        .expect("folder must contain 30 visible child rows");
+    rt.update(|_, tx| tx.focus(tree_row_key(&folder.path), true));
+    rt.frame(0.0);
+    for _ in 0..25 {
+        press_key(&mut rt, Key::Down);
+    }
+    for _ in 0..30 {
+        if rt
+            .scroll_offset_f64("sidebar")
+            .is_some_and(|(_, offset_y)| offset_y > 0.0)
+        {
+            break;
+        }
+        rt.frame(1.0 / 60.0);
+    }
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(expected.as_path())
+    );
+    assert!(
+        rt.scroll_offset_f64("sidebar")
+            .is_some_and(|(_, offset_y)| offset_y > 0.0)
+    );
 }
 
 #[test]
