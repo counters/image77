@@ -81,6 +81,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          # Keep the Windows zip artifact as-is; otherwise download-artifact
+          # auto-detects it as a zip and extracts it into dist/.
+          skip-decompress: 'true'
       - name: Generate latest.json
         env:
           TAG: ${{ github.event.release.tag_name }}
