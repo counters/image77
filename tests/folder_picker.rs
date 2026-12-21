@@ -111,6 +111,16 @@ fn press_key(rt: &mut Runtime<State>, key: Key) {
     rt.frame(0.0);
 }
 
+/// Moves the pointer to the center of `key` and lets the hover handlers settle.
+fn hover_element(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt
+        .find(key)
+        .unwrap_or_else(|| panic!("{key} must be present"));
+    rt.pointer_move(x, y);
+    rt.frame(0.0);
+    rt.frame(0.0);
+}
+
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = 0xffff_ffff_u32;
     for &byte in bytes {
@@ -827,6 +837,11 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
         Some(middle.path.as_path())
     );
 
+    // The navigation buttons stay hidden until the pointer hovers the image frame.
+    assert!(rt.find("viewer-previous").is_none());
+    assert!(rt.find("viewer-next").is_none());
+
+    // Arrow keys work while the buttons are hidden and do not wrap at the edges.
     press_key(&mut rt, Key::Right);
     assert_eq!(
         rt.state.viewer.as_ref().map(|viewer| viewer.path()),
@@ -838,38 +853,26 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
         Some(last.path.as_path())
     );
 
+    // Hovering reveals only the directions that have a neighbor file.
+    hover_element(&mut rt, "viewer-image-frame");
+    assert!(rt.find("viewer-previous").is_some());
+    assert!(rt.find("viewer-next").is_none());
+
     tap(&mut rt, "viewer-previous");
     assert_eq!(
         rt.state.viewer.as_ref().map(|viewer| viewer.path()),
         Some(middle.path.as_path())
     );
+    assert!(rt.find("viewer-previous").is_some());
+    assert!(rt.find("viewer-next").is_some());
 
     press_key(&mut rt, Key::Left);
     assert_eq!(
         rt.state.viewer.as_ref().map(|viewer| viewer.path()),
         Some(first.path.as_path())
     );
-    press_key(&mut rt, Key::Left);
-    assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
-        Some(first.path.as_path())
-    );
-    tap(&mut rt, "viewer-previous");
-    assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
-        Some(first.path.as_path())
-    );
-
-    tap(&mut rt, "viewer-next");
-    assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
-        Some(middle.path.as_path())
-    );
-    tap(&mut rt, "viewer-previous");
-    assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
-        Some(first.path.as_path())
-    );
+    assert!(rt.find("viewer-previous").is_none());
+    assert!(rt.find("viewer-next").is_some());
 
     tap(&mut rt, "viewer-next");
     assert_eq!(
@@ -881,9 +884,10 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
         rt.state.viewer.as_ref().map(|viewer| viewer.path()),
         Some(last.path.as_path())
     );
-    tap(&mut rt, "viewer-next");
-    assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
-        Some(last.path.as_path())
-    );
+    assert!(rt.find("viewer-next").is_none());
+
+    // Moving the pointer away from the image frame hides the buttons again.
+    hover_element(&mut rt, "viewer-toolbar");
+    assert!(rt.find("viewer-previous").is_none());
+    assert!(rt.find("viewer-next").is_none());
 }

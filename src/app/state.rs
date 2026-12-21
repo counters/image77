@@ -98,6 +98,8 @@ pub struct State {
     pub previews: HashMap<PathBuf, PreviewEntry>,
     /// Fullscreen viewer, when an image is open.
     pub viewer: Option<Viewer>,
+    /// Whether the pointer currently hovers the fullscreen image frame.
+    pub viewer_nav_hover: bool,
     /// Image cache used by thumbnails; replaced with a UI-waking cache by [`super::setup`].
     pub cache: ImageCache,
     pub(super) waker: Waker,
@@ -123,6 +125,7 @@ impl Default for State {
             selected_image_ready: true,
             previews: HashMap::new(),
             viewer: None,
+            viewer_nav_hover: false,
             cache: ImageCache::new(waker.clone()),
             waker,
             results_tx,

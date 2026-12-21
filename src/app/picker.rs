@@ -31,6 +31,7 @@ fn apply_folder_result(state: &mut State, result: FileDialogResult) {
             state.selected_image = None;
             state.previews.clear();
             state.viewer = None;
+            state.viewer_nav_hover = false;
             state.tree = Some(Tree::new(path.clone()));
             start_load(state, path);
         }

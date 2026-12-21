@@ -20,7 +20,6 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         return el();
     };
     let accent = tok::accent(0, dark);
-    let (has_previous, has_next) = viewer_navigation(state);
     let back = el()
         .key("viewer-back")
         .role("button")
@@ -44,25 +43,6 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
                 .color(Color::WHITE),
         );
 
-    let previous = navigation_button(
-        "viewer-previous",
-        "Previous image",
-        "\u{2190}",
-        has_previous,
-        accent,
-        t,
-        previous_viewer,
-    );
-    let next = navigation_button(
-        "viewer-next",
-        "Next image",
-        "\u{2192}",
-        has_next,
-        accent,
-        t,
-        next_viewer,
-    );
-
     let header = row()
         .key("viewer-toolbar")
         .w_full()
@@ -84,29 +64,28 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         );
 
     let [box_w, box_h] = viewer_image_box(window_size);
-    let box_w = (box_w - 2.0 * (NAVIGATION_BUTTON_W + NAVIGATION_GAP)).max(120.0);
     let image = match viewer.file.kind {
-        FileKind::Image => viewer.image.as_ref().map(|image| (image, box_w, box_h)),
+        FileKind::Image => viewer.image.as_ref(),
         FileKind::Raw => None,
     };
     let dimensions = image
-        .as_ref()
-        .and_then(|(image, _, _)| image.intrinsic_size())
+        .and_then(|image| image.intrinsic_size())
         .map(|[width, height]| [width.round() as u32, height.round() as u32])
         .or_else(|| match &viewer.exif {
             ExifState::Ready(data) => data.width.zip(data.height).map(|(w, h)| [w, h]),
             _ => None,
         });
 
-    let image_content = row()
-        .key("viewer-image-content")
-        .w_full()
-        .h_full()
-        .items_center()
-        .gap(NAVIGATION_GAP)
-        .child(previous)
-        .child(image_preview(viewer, image, t))
-        .child(next);
+    let mut frame = col()
+        .key("viewer-image-frame")
+        .w(box_w)
+        .h(box_h)
+        .center()
+        .on_hover_change(|s: &mut State, inside, _| s.viewer_nav_hover = inside)
+        .child(image_preview(viewer, image, t));
+    if state.viewer_nav_hover {
+        frame = frame.child(navigation_overlay(state, accent));
+    }
 
     let image_area = col()
         .key("viewer-image-area")
@@ -117,7 +96,7 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         .center()
         .padding(VIEWER_IMAGE_PADDING)
         .fill(t.bg)
-        .child(image_content);
+        .child(frame);
 
     let panel = metadata_panel(viewer, dimensions, t);
 
@@ -160,63 +139,75 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         )
 }
 
+/// Overlay row with the translucent navigation buttons; it is pinned over the image frame and
+/// only contains the directions that actually have a neighbor file.
+fn navigation_overlay(state: &State, accent: Color) -> El {
+    let (has_previous, has_next) = viewer_navigation(state);
+    let mut overlay = row()
+        .key("viewer-nav-overlay")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .items_center()
+        .justify_between()
+        .px(NAVIGATION_GAP);
+    if has_previous {
+        overlay = overlay.child(navigation_button(
+            "viewer-previous",
+            "Previous image",
+            "\u{2190}",
+            accent,
+            previous_viewer,
+        ));
+    }
+    if has_next {
+        overlay = overlay.child(navigation_button(
+            "viewer-next",
+            "Next image",
+            "\u{2192}",
+            accent,
+            next_viewer,
+        ));
+    }
+    overlay
+}
+
 fn navigation_button(
     key: &'static str,
     label: &'static str,
     symbol: &'static str,
-    enabled: bool,
     accent: Color,
-    t: &tok::Theme,
     handler: fn(&mut State),
 ) -> El {
-    let mut button = el()
-        .key(key)
+    el().key(key)
         .role("button")
         .label(label)
         .focusable(true)
-        .disabled(!enabled)
         .press_on_return()
         .cursor(Cursor::Pointer)
         .center()
         .w(NAVIGATION_BUTTON_W)
         .h(NAVIGATION_BUTTON_H)
         .radius(tok::radius::MD)
-        .fill(if enabled { accent } else { t.control_off })
-        .hover_fill(if enabled {
-            accent.mix(Color::WHITE, 0.14)
-        } else {
-            t.control_off
-        })
-        .press_fill(if enabled {
-            accent.mix(Color::BLACK, 0.12)
-        } else {
-            t.control_off
-        })
+        .fill(Color::BLACK.alpha(0.45))
+        .hover_fill(Color::BLACK.alpha(0.60))
+        .press_fill(Color::BLACK.alpha(0.70))
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
+        .on_press(handler)
         .child(
             text(symbol)
                 .a11y_hidden()
                 .font(type_::TITLE)
-                .color(if enabled {
-                    Color::WHITE
-                } else {
-                    t.text_secondary
-                }),
-        );
-    if enabled {
-        button = button.on_press(handler);
-    }
-    button
+                .color(Color::WHITE),
+        )
 }
 
-fn image_preview(viewer: &Viewer, image: Option<(&Image, f32, f32)>, t: &tok::Theme) -> El {
+fn image_preview(viewer: &Viewer, image: Option<&Image>, t: &tok::Theme) -> El {
     match image {
         None => raw_placeholder(&viewer.file, t),
-        Some((image, box_w, box_h)) => {
+        Some(image) => {
             if image.is_ready() {
                 el().key("viewer-image")
-                    .w(box_w)
-                    .h(box_h)
+                    .w_full()
+                    .h_full()
                     .role("img")
                     .label(viewer.file.name.clone())
                     .radius(tok::radius::MD)
@@ -231,7 +222,18 @@ fn image_preview(viewer: &Viewer, image: Option<(&Image, f32, f32)>, t: &tok::Th
                     t,
                 )
             } else {
-                message_box_style("Loading\u{2026}", t)
+                col()
+                    .key("viewer-image-loading")
+                    .w_full()
+                    .h_full()
+                    .center()
+                    .radius(tok::radius::MD)
+                    .fill(t.control_track)
+                    .child(
+                        text("Loading\u{2026}")
+                            .font(type_::BODY)
+                            .color(t.text_secondary),
+                    )
             }
         }
     }

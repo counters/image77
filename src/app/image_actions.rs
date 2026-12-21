@@ -126,4 +126,5 @@ pub(crate) fn open_viewer(state: &mut State, path: PathBuf) {
 /// Closes the fullscreen viewer and returns to the folder browser.
 pub(crate) fn close_viewer(state: &mut State) {
     state.viewer = None;
+    state.viewer_nav_hover = false;
 }
