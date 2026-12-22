@@ -17,18 +17,20 @@ from pathlib import Path
 SCHEMA_VERSION = 1
 NAME = "image77"
 
+# Platform keys follow the Tauri updater OS-ARCH convention
+# (linux/darwin/windows + x86_64/aarch64); archive file names stay user-friendly.
 ARTIFACTS = {
     "linux-x86_64": {
         "file": "image77-linux-x86_64.tar.gz",
         "target": "x86_64-unknown-linux-gnu",
         "format": "tar.gz",
     },
-    "macos-aarch64": {
+    "darwin-aarch64": {
         "file": "image77-macos-aarch64.tar.gz",
         "target": "aarch64-apple-darwin",
         "format": "tar.gz",
     },
-    "macos-x86_64": {
+    "darwin-x86_64": {
         "file": "image77-macos-x86_64.tar.gz",
         "target": "x86_64-apple-darwin",
         "format": "tar.gz",
@@ -77,7 +79,7 @@ def main() -> int:
 
     dist = Path(os.environ.get("DIST", "dist"))
 
-    artifacts = {}
+    platforms = {}
     missing = []
     for key, spec in ARTIFACTS.items():
         path = dist / spec["file"]
@@ -85,7 +87,7 @@ def main() -> int:
             missing.append(str(path))
             continue
         sha256, sha512 = file_hashes(path)
-        artifacts[key] = {
+        platforms[key] = {
             "file": spec["file"],
             "url": f"https://github.com/{repository}/releases/download/{tag}/{spec['file']}",
             "target": spec["target"],
@@ -110,7 +112,7 @@ def main() -> int:
         "publishedAt": published_at,
         "releaseUrl": release_url,
         "notes": notes,
-        "artifacts": artifacts,
+        "platforms": platforms,
         "source": {
             "repository": f"https://github.com/{repository}",
             "commit": commit_sha,
