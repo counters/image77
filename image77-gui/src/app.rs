@@ -3,6 +3,7 @@
 mod image_actions;
 mod loading;
 mod picker;
+mod settings_actions;
 mod startup;
 mod state;
 mod tree_actions;
@@ -12,6 +13,7 @@ pub(crate) use image_actions::{
 };
 pub use loading::poll;
 pub(crate) use picker::request_folder;
+pub(crate) use settings_actions::{close_settings, open_settings, select_language};
 pub use startup::{WINDOW_SIZE, setup, start};
 pub use state::{ExifState, PreviewEntry, State, Viewer};
 pub(crate) use state::{VIEWER_IMAGE_PADDING, VIEWER_PANEL_W, VIEWER_TOOLBAR_H, viewer_image_box};

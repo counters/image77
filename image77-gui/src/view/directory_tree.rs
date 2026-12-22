@@ -9,7 +9,7 @@ use crate::app::{
     State, collapse_tree_dir, expand_tree_dir, move_tree_selection, select_parent_tree_dir,
     toggle_tree_dir,
 };
-use crate::tree::{self, Row};
+use image77_core::tree::{self, Row};
 
 const SIDEBAR_WIDTH: f32 = 240.0;
 

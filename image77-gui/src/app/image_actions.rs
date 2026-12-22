@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use rune::SurfaceFit;
 
-use crate::directory::FileKind;
-use crate::exif;
+use image77_core::directory::FileKind;
+use image77_core::exif;
 
 use super::startup::WINDOW_SIZE;
 use super::state::{ExifResult, ExifState, State, Viewer, viewer_image_box};

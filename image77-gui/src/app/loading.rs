@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use rune::{SurfaceFit, Tx};
 
-use crate::directory::{self, FileKind};
 use crate::view::thumbnails::{THUMB_H, THUMB_W};
+use image77_core::directory::{self, FileKind};
 
 use super::state::{ExifState, LoadResult, PreviewEntry, State};
 

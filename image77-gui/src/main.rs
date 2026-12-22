@@ -4,5 +4,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() {
-    image77::app::start();
+    image77_gui::app::start();
 }

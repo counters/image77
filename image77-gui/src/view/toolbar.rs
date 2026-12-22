@@ -5,7 +5,7 @@ use std::path::Path;
 use rune::tok::{self, type_};
 use rune::{Color, Cursor, El, row, text};
 
-use crate::app::{State, request_folder};
+use crate::app::{State, open_settings, request_folder};
 use crate::view::error_color;
 
 /// Builds the top toolbar shown while browsing a folder.
@@ -56,6 +56,29 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
                 .color(button_text),
         );
 
+    let settings_button = rune::el()
+        .key("open-settings")
+        .role("button")
+        .label("Settings")
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .center()
+        .px(14.0)
+        .py(7.0)
+        .radius(tok::radius::MD)
+        .fill(t.control_track)
+        .hover_fill(t.hover)
+        .press_fill(t.press)
+        .focus_ring(3.0, 3.0, accent.alpha(0.45))
+        .on_press(open_settings)
+        .child(
+            text("Settings")
+                .a11y_hidden()
+                .font(type_::LABEL)
+                .color(t.text),
+        );
+
     let mut bar = row()
         .key("toolbar")
         .w_full()
@@ -88,5 +111,5 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
         );
     }
 
-    bar
+    bar.child(settings_button)
 }

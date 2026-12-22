@@ -2,7 +2,7 @@
 
 use rune::{FileDialogOptions, FileDialogResult, Tx};
 
-use crate::tree::Tree;
+use image77_core::tree::Tree;
 
 use super::loading::start_load;
 use super::state::State;

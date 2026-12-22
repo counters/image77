@@ -25,7 +25,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu
       - name: Build release binary
-        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu -p image77-gui
       - name: Package
         run: tar -czf image77-linux-x86_64-legacy-24.04.tar.gz -C target/x86_64-unknown-linux-gnu/release image77
       - name: Upload archive
@@ -65,7 +65,7 @@ jobs:
         with:
           targets: x86_64-unknown-linux-gnu
       - name: Build release binary
-        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu -p image77-gui
       - name: Package
         run: tar -czf image77-linux-x86_64-legacy.tar.gz -C target/x86_64-unknown-linux-gnu/release image77
       - name: Upload archive

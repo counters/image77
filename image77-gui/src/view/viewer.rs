@@ -7,8 +7,8 @@ use crate::app::{
     ExifState, State, VIEWER_IMAGE_PADDING, VIEWER_PANEL_W, VIEWER_TOOLBAR_H, Viewer, close_viewer,
     next_viewer, previous_viewer, viewer_image_box, viewer_navigation,
 };
-use crate::directory::{FileKind, ImageFile, extension_label, format_modified, format_size};
-use crate::exif::ExifData;
+use image77_core::directory::{FileKind, ImageFile, extension_label, format_modified, format_size};
+use image77_core::exif::ExifData;
 
 const NAVIGATION_BUTTON_W: f32 = 44.0;
 const NAVIGATION_BUTTON_H: f32 = 36.0;

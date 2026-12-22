@@ -4,7 +4,7 @@ use rune::tok::{self, type_};
 use rune::{El, row, text};
 
 use crate::app::State;
-use crate::directory::{FileKind, ImageFile, extension_label, format_modified, format_size};
+use image77_core::directory::{FileKind, ImageFile, extension_label, format_modified, format_size};
 
 /// Builds the bottom status bar for the folder browser.
 pub fn status_bar(s: &State, t: &tok::Theme) -> El {

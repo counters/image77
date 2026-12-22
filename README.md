@@ -20,6 +20,9 @@ browsing and metadata parsing happen locally: no account or network connection i
   scrollable panel showing file parameters and EXIF metadata.
 - Move between the folder's images in the fullscreen viewer with the arrows over the image or the
   `Left` / `Right` arrow keys.
+- Open **Settings** from the start screen or the browser toolbar to choose the language
+  preference: system default, English, or Russian. The choice is stored locally in an embedded
+  database.
 - Reads EXIF metadata from JPEG, PNG, WebP, and TIFF files.
 - Lists camera RAW files (CR2/CR3, NEF, ARW, DNG, RAF, and others) with a **RAW** placeholder;
   RAW preview is not supported yet.

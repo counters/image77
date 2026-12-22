@@ -7,9 +7,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use rune::{Image, ImageCache, Waker};
 
-use crate::directory::{self, ImageFile};
-use crate::exif::ExifData;
-use crate::tree::{LoadState, Tree};
+use image77_core::directory::{self, ImageFile};
+use image77_core::exif::ExifData;
+use image77_core::settings::Settings;
+use image77_core::tree::{LoadState, Tree};
+use image77_storage::Database;
 
 /// Viewer toolbar height in logical points.
 pub(crate) const VIEWER_TOOLBAR_H: f32 = 50.0;
@@ -100,6 +102,14 @@ pub struct State {
     pub viewer: Option<Viewer>,
     /// Whether the pointer currently hovers the fullscreen image frame.
     pub viewer_nav_hover: bool,
+    /// Persisted user settings loaded at startup.
+    pub settings: Settings,
+    /// Whether the settings dialog is open.
+    pub settings_open: bool,
+    /// Embedded settings database, when opening succeeded.
+    pub database: Option<Database>,
+    /// Error from opening or saving settings, if any.
+    pub settings_error: Option<String>,
     /// Image cache used by thumbnails; replaced with a UI-waking cache by [`super::setup`].
     pub cache: ImageCache,
     pub(super) waker: Waker,
@@ -126,6 +136,10 @@ impl Default for State {
             previews: HashMap::new(),
             viewer: None,
             viewer_nav_hover: false,
+            settings: Settings::default(),
+            settings_open: false,
+            database: None,
+            settings_error: None,
             cache: ImageCache::new(waker.clone()),
             waker,
             results_tx,

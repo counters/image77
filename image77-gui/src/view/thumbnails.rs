@@ -6,9 +6,9 @@ use rune::tok::{self, type_};
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text};
 
 use crate::app::{State, open_viewer, select_file};
-use crate::directory::{FileKind, ImageFile, extension_label};
-use crate::tree::{self, LoadState};
 use crate::view::error_color;
+use image77_core::directory::{FileKind, ImageFile, extension_label};
+use image77_core::tree::{self, LoadState};
 
 /// Tile width in logical points.
 const CELL_W: f32 = 156.0;

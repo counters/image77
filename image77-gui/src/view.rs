@@ -1,6 +1,7 @@
 //! Pure view function and screen composition.
 
 mod directory_tree;
+mod settings;
 mod status_bar;
 pub(crate) mod thumbnails;
 mod toolbar;
@@ -9,13 +10,13 @@ mod viewer;
 use rune::tok::{self, type_};
 use rune::{Align, Color, Cursor, Cx, El, col, el, row, text};
 
-use crate::app::{State, request_folder};
+use crate::app::{State, open_settings, request_folder};
 
 /// Renders the application screen from the current state.
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
-    match (&s.selected, &s.viewer) {
+    let screen = match (&s.selected, &s.viewer) {
         (Some(_), Some(_)) => {
             let window_size = cx.window_size();
             viewer::viewer(s, &t, dark, window_size)
@@ -45,6 +46,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(status)
         }
         (None, _) => start_screen(s, &t, dark),
+    };
+    if s.settings_open {
+        col()
+            .key("app-root")
+            .w_full()
+            .h_full()
+            .fill(t.bg)
+            .child(screen)
+            .child(settings::settings_dialog(s, &t, dark))
+    } else {
+        screen
     }
 }
 
@@ -96,13 +108,39 @@ fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .color(button_text),
         );
 
+    let settings_button = el()
+        .key("open-settings")
+        .role("button")
+        .label("Settings")
+        .focusable(true)
+        .press_on_return()
+        .cursor(Cursor::Pointer)
+        .center()
+        .px(18.0)
+        .py(9.0)
+        .min_w(140.0)
+        .radius(tok::radius::LG)
+        .fill(t.card)
+        .hover_fill(t.hover)
+        .press_fill(t.press)
+        .border(1.0, t.card_border)
+        .focus_ring(3.0, 3.0, accent.alpha(0.45))
+        .on_press(open_settings)
+        .child(
+            text("Settings")
+                .a11y_hidden()
+                .font(type_::BODY)
+                .color(t.text),
+        );
+
     let mut screen = col()
         .w_full()
         .h_full()
         .center()
         .gap(18.0)
         .fill(t.bg)
-        .child(button);
+        .child(button)
+        .child(settings_button);
 
     if let Some(error) = &s.error {
         screen = screen.child(
