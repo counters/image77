@@ -16,6 +16,12 @@ cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test
 ```
 
+## Run
+
+```sh
+cargo run
+```
+
 ## Project layout
 
 - `src/lib.rs` — library root exporting `app` and `view`.
