@@ -49,7 +49,7 @@ cargo test
 
 The Rune version is pinned in `Cargo.toml` and `.rune-pin.json`:
 
-- revision `02ea753afa308bac4fef10902babe9bd97935cd1` (`dev` branch, 2026-12-21);
+- revision `8e8f9d427fcb6773800aa33d78c2b2c0b476b7f9` (`dev` branch, 2026-12-22);
 - only the core `rune` crate with the `native-file-dialog` feature;
 - no `[patch.crates-io]` is needed: Rune has no patches at this revision.
 
@@ -95,5 +95,5 @@ rune inspect --socket /tmp/image77/image77.sock snap target/live.png
 ```
 
 Notes: the installed `rune` CLI may warn about a pin mismatch (`client rev … differs from server
-rev 02ea753…`); protocol v2 is still compatible. `snap` captures off the UI thread; show the result
+rev 8e8f9d4…`); protocol v2 is still compatible. `snap` captures off the UI thread; show the result
 to the user from a workspace path (e.g. `target/`, which is git-ignored).
