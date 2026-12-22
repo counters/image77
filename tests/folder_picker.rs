@@ -494,20 +494,35 @@ fn arrow_keys_navigate_expand_and_collapse_tree_directories() {
     rt.update(|_, tx| tx.focus(root_key, true));
     rt.frame(0.0);
 
+    // Navigation expectations come from the tree state, so the test stays
+    // independent of how the application orders its children.
+    let children: Vec<PathBuf> = rt
+        .state
+        .tree()
+        .and_then(|tree| tree.node(&folder.path))
+        .expect("the loaded root must expose its children")
+        .children
+        .iter()
+        .map(|child| child.path.clone())
+        .collect();
+    assert_eq!(children.len(), 2);
+    let first = children[0].as_path();
+    let second = children[1].as_path();
+
     press_key(&mut rt, Key::Down);
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
-        Some(alpha.as_path())
+        Some(first)
     );
     press_key(&mut rt, Key::Down);
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
-        Some(beta.as_path())
+        Some(second)
     );
     press_key(&mut rt, Key::Up);
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
-        Some(alpha.as_path())
+        Some(first)
     );
     press_key(&mut rt, Key::Up);
     assert_eq!(
@@ -524,39 +539,47 @@ fn arrow_keys_navigate_expand_and_collapse_tree_directories() {
     press_key(&mut rt, Key::Right);
     wait_until(&mut rt, |state| {
         state.tree().is_some_and(|tree| {
-            tree.node(&alpha)
+            tree.node(first)
                 .is_some_and(|node| node.expanded && node.state == LoadState::Loaded)
         })
     });
     rt.frame(0.0);
-    assert!(rt.find(&tree_row_key(&deep)).is_some());
+    let nested = rt
+        .state
+        .tree()
+        .and_then(|tree| tree.node(first))
+        .and_then(|node| node.children.first())
+        .expect("the expanded directory must contain a child row")
+        .path
+        .clone();
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
 
     press_key(&mut rt, Key::Down);
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
-        Some(deep.as_path())
+        Some(nested.as_path())
     );
     press_key(&mut rt, Key::Down);
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
-        Some(beta.as_path())
+        Some(second)
     );
     press_key(&mut rt, Key::Up);
     press_key(&mut rt, Key::Up);
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
-        Some(alpha.as_path())
+        Some(first)
     );
 
     press_key(&mut rt, Key::Left);
-    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(rt.find(&tree_row_key(&nested)).is_none());
     assert!(
         rt.state
             .tree()
-            .is_some_and(|tree| tree.node(&alpha).is_some_and(|node| !node.expanded))
+            .is_some_and(|tree| tree.node(first).is_some_and(|node| !node.expanded))
     );
     press_key(&mut rt, Key::Right);
-    assert!(rt.find(&tree_row_key(&deep)).is_some());
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
 
     press_key(&mut rt, Key::Left);
     press_key(&mut rt, Key::Left);

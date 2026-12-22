@@ -28,12 +28,12 @@ pub struct ImageFile {
     pub modified: Option<SystemTime>,
 }
 
-/// One level of a folder: subdirectories and image files in directory order.
+/// One level of a folder: subdirectories and image files sorted by name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FolderContents {
-    /// Subdirectory paths in the order reported by the filesystem.
+    /// Subdirectory paths sorted by file name.
     pub directories: Vec<PathBuf>,
-    /// Image and RAW files in the order reported by the filesystem.
+    /// Image and RAW files sorted by file name.
     pub files: Vec<ImageFile>,
 }
 
@@ -71,6 +71,9 @@ pub fn extension_label(path: &Path) -> String {
 }
 
 /// Reads one level of `path` without descending into subdirectories or following symlinks.
+///
+/// Directories and files are sorted by name so the listing does not depend on
+/// the order the filesystem reports entries in.
 pub fn read_folder(path: &Path) -> Result<FolderContents, String> {
     let entries =
         std::fs::read_dir(path).map_err(|error| format!("Cannot read folder: {error}"))?;
@@ -99,6 +102,12 @@ pub fn read_folder(path: &Path) -> Result<FolderContents, String> {
             });
         }
     }
+    contents
+        .directories
+        .sort_unstable_by(|left, right| left.file_name().cmp(&right.file_name()));
+    contents
+        .files
+        .sort_unstable_by(|left, right| left.name.cmp(&right.name));
     Ok(contents)
 }
 
@@ -199,21 +208,25 @@ mod tests {
     }
 
     #[test]
-    fn reads_one_level_in_directory_order() {
+    fn reads_one_level_sorted_by_name() {
         let root =
             std::env::temp_dir().join(format!("image77-directory-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        // Entries are created out of alphabetical order so the assertions
+        // below can only pass when the listing is sorted by name.
+        std::fs::create_dir_all(root.join("zeta")).unwrap();
         std::fs::create_dir_all(root.join("nested")).unwrap();
-        std::fs::write(root.join("a.png"), [0u8; 4]).unwrap();
         std::fs::write(root.join("b.CR3"), [0u8; 2]).unwrap();
+        std::fs::write(root.join("a.png"), [0u8; 4]).unwrap();
         std::fs::write(root.join("ignore.txt"), b"text").unwrap();
 
         let contents = read_folder(&root).unwrap();
-        assert_eq!(contents.directories, vec![root.join("nested")]);
+        assert_eq!(
+            contents.directories,
+            vec![root.join("nested"), root.join("zeta")]
+        );
         let names: Vec<&str> = contents.files.iter().map(|f| f.name.as_str()).collect();
-        assert_eq!(names.len(), 2);
-        assert!(names.contains(&"a.png"));
-        assert!(names.contains(&"b.CR3"));
+        assert_eq!(names, vec!["a.png", "b.CR3"]);
         let raw = contents.files.iter().find(|f| f.name == "b.CR3").unwrap();
         assert_eq!(raw.kind, FileKind::Raw);
         assert_eq!(raw.size, 2);
