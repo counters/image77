@@ -1,0 +1,76 @@
+name: Release legacy Linux
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref (release tag) to build
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu-24-04:
+    name: Linux (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Build release binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - name: Package
+        run: tar -czf image77-linux-x86_64-legacy-24.04.tar.gz -C target/x86_64-unknown-linux-gnu/release image77
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          path: image77-linux-x86_64-legacy-24.04.tar.gz
+          archive: false
+          if-no-files-found: error
+
+  debian-11:
+    name: Linux (Debian 11)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      image: debian:11
+    steps:
+      - name: Point APT at the Debian archive
+        run: |
+          cat > /etc/apt/sources.list <<'EOF'
+          deb http://archive.debian.org/debian bullseye main
+          deb http://archive.debian.org/debian-security bullseye-security main
+          EOF
+      - name: Install build dependencies
+        run: |
+          apt-get -o Acquire::Check-Valid-Until=false update
+          apt-get -o Acquire::Check-Valid-Until=false install -y --no-install-recommends \
+            build-essential \
+            ca-certificates \
+            curl \
+            git \
+            xz-utils
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - name: Build release binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-gnu
+      - name: Package
+        run: tar -czf image77-linux-x86_64-legacy.tar.gz -C target/x86_64-unknown-linux-gnu/release image77
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          path: image77-linux-x86_64-legacy.tar.gz
+          archive: false
+          if-no-files-found: error

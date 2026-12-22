@@ -3,6 +3,15 @@
 
 The manifest describes the published GitHub release: metadata, release notes,
 per-platform artifacts with download URLs and hashes, and source provenance.
+
+Linux builds are published in compatibility tiers. Each tier records the
+minimum glibc version required by its binary, detected from the binary's
+GLIBC_* symbol versions with objdump. install.sh reads that field and picks
+the newest tier the system can run.
+
+The manifest is kept in a stable, line-oriented layout: two-space indentation,
+one scalar field per line. install.sh parses it with sed; keep this layout when
+extending the manifest.
 """
 
 from __future__ import annotations
@@ -10,20 +19,39 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
+import tarfile
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 NAME = "image77"
 
 # Platform keys follow the Tauri updater OS-ARCH convention
 # (linux/darwin/windows + x86_64/aarch64); archive file names stay user-friendly.
+# `detect_glibc` marks Linux archives whose binary needs a glibc check.
+# install.sh expects Linux keys ordered from newest build to oldest build.
 ARTIFACTS = {
     "linux-x86_64": {
         "file": "image77-linux-x86_64.tar.gz",
         "target": "x86_64-unknown-linux-gnu",
         "format": "tar.gz",
+        "detect_glibc": True,
+    },
+    "linux-x86_64-legacy-24.04": {
+        "file": "image77-linux-x86_64-legacy-24.04.tar.gz",
+        "target": "x86_64-unknown-linux-gnu",
+        "format": "tar.gz",
+        "detect_glibc": True,
+    },
+    "linux-x86_64-legacy": {
+        "file": "image77-linux-x86_64-legacy.tar.gz",
+        "target": "x86_64-unknown-linux-gnu",
+        "format": "tar.gz",
+        "detect_glibc": True,
     },
     "darwin-aarch64": {
         "file": "image77-macos-aarch64.tar.gz",
@@ -43,6 +71,7 @@ ARTIFACTS = {
 }
 
 CHUNK_SIZE = 1024 * 1024
+GLIBC_VERSION_RE = re.compile(r"GLIBC_(\d+(?:\.\d+)+)")
 
 
 def file_hashes(path: Path) -> tuple[str, str]:
@@ -54,6 +83,47 @@ def file_hashes(path: Path) -> tuple[str, str]:
             sha256.update(chunk)
             sha512.update(chunk)
     return sha256.hexdigest(), sha512.hexdigest()
+
+
+def detect_glibc(archive: Path) -> str:
+    """Return the minimum glibc version required by the archive's binary."""
+    with tarfile.open(archive, "r:gz") as tar:
+        member = None
+        for candidate in tar.getmembers():
+            name = candidate.name
+            if name.startswith("./"):
+                name = name[2:]
+            if name == NAME and candidate.isfile():
+                member = candidate
+                break
+        if member is None:
+            raise SystemExit(f"{archive}: {NAME} binary not found in archive")
+        binary_data = tar.extractfile(member).read()
+
+    with tempfile.NamedTemporaryFile(prefix="image77-glibc-", suffix=".bin") as binary:
+        binary.write(binary_data)
+        binary.flush()
+        try:
+            result = subprocess.run(
+                ["objdump", "-T", binary.name],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+        except FileNotFoundError:
+            raise SystemExit(
+                "objdump not found; install binutils to detect glibc requirements"
+            )
+        if result.returncode != 0:
+            raise SystemExit(f"objdump failed for {archive}: {result.stderr.strip()}")
+
+    versions = GLIBC_VERSION_RE.findall(result.stdout)
+    if not versions:
+        raise SystemExit(f"{archive}: no GLIBC symbol versions found")
+    return max(
+        versions,
+        key=lambda version: tuple(int(part) for part in version.split(".")),
+    )
 
 
 def require_env(name: str) -> str:
@@ -87,7 +157,7 @@ def main() -> int:
             missing.append(str(path))
             continue
         sha256, sha512 = file_hashes(path)
-        platforms[key] = {
+        entry = {
             "file": spec["file"],
             "url": f"https://github.com/{repository}/releases/download/{tag}/{spec['file']}",
             "target": spec["target"],
@@ -96,6 +166,9 @@ def main() -> int:
             "sha256": sha256,
             "sha512": sha512,
         }
+        if spec.get("detect_glibc"):
+            entry["glibc"] = detect_glibc(path)
+        platforms[key] = entry
 
     if missing:
         print(f"missing release artifacts: {', '.join(missing)}", file=sys.stderr)

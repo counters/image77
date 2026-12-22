@@ -13,6 +13,27 @@ scrollable panel; `Escape` or `Backspace` closes it. Unsupported RAW files show 
 the **RAW** label instead of being passed to the image decoder. Changing the window size rescales
 the layout without re-decoding images.
 
+## Install (Linux and macOS)
+
+```sh
+curl -fsSL --connect-timeout 15 --max-time 120 https://github.com/counters/image77/releases/latest/download/install.sh -o install.sh && sh install.sh
+```
+
+The installer reads the latest release manifest, picks the newest build compatible with the
+system glibc on Linux (or the matching macOS build), verifies the archive's SHA-256 checksum, and
+installs into the user's home directory without `sudo`:
+
+- **Linux x86_64** (Ubuntu 22.04–26.04, Debian 11 and newer): `~/.local/bin/image77`, plus an
+  application menu entry at `~/.local/share/applications/image77.desktop`.
+- **macOS** (Intel and Apple Silicon): `~/Applications/Image77.app`.
+
+Uninstall:
+
+```sh
+rm -f ~/.local/bin/image77 ~/.local/share/applications/image77.desktop   # Linux
+rm -rf ~/Applications/Image77.app                                        # macOS
+```
+
 ## Run
 
 ```sh

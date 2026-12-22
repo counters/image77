@@ -30,6 +30,21 @@ cargo test
   thumbnail grid, status bar, and fullscreen viewer.
 - `tests/folder_picker.rs` — Runtime integration tests for the full folder-picker flow.
 
+## Releases and install script
+
+- `release.yml` builds the current platform archives and calls the reusable
+  `release-legacy.yml` workflow for the legacy Linux builds:
+  - `linux-x86_64-legacy-24.04` (built on Ubuntu 24.04, glibc 2.39);
+  - `linux-x86_64-legacy` (built on Debian 11, glibc 2.31; built from the Debian archive
+    repositories because bullseye is EOL).
+- `generate_latest_json.py` computes the minimum glibc required by each Linux archive from its
+  `GLIBC_*` symbol versions (`objdump -T`) and stores it as `platforms.<key>.glibc`.
+- `install.sh` is uploaded as a release asset. It reads `latest.json`, picks the first Linux
+  platform whose `glibc` requirement is satisfied (`linux-x86_64`, `linux-x86_64-legacy-24.04`,
+  `linux-x86_64-legacy`), verifies SHA-256, and installs per-user.
+- `install.sh` reads `latest.json` with `sed`; keep the manifest pretty-printed with two-space
+  indentation and one scalar field per line.
+
 ## Rune dependency
 
 The Rune version is pinned in `Cargo.toml` and `.rune-pin.json`:
