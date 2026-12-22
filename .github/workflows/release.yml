@@ -68,9 +68,15 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  legacy:
+    name: Legacy Linux
+    uses: ./.github/workflows/release-legacy.yml
+    with:
+      ref: ${{ github.event.release.tag_name }}
+
   publish:
     name: Publish manifest
-    needs: build
+    needs: [build, legacy]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -87,6 +93,8 @@ jobs:
           # Keep the Windows zip artifact as-is; otherwise download-artifact
           # auto-detects it as a zip and extracts it into dist/.
           skip-decompress: 'true'
+      - name: Stage install script
+        run: cp install.sh dist/install.sh
       - name: Generate latest.json
         env:
           TAG: ${{ github.event.release.tag_name }}

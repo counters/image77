@@ -1,6 +1,6 @@
 [package]
 name = "Image77"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.100.1"
 publish = false
@@ -13,4 +13,4 @@ name = "image77"
 path = "src/main.rs"
 
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "02ea753afa308bac4fef10902babe9bd97935cd1", features = ["native-file-dialog"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "8e8f9d427fcb6773800aa33d78c2b2c0b476b7f9", features = ["native-file-dialog"] }

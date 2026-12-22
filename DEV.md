@@ -16,6 +16,12 @@ cargo clippy --all-targets --all-features --locked -- -D warnings
 cargo test
 ```
 
+## Run
+
+```sh
+cargo run
+```
+
 ## Project layout
 
 - `src/lib.rs` — library root exporting `app` and `view`.
@@ -30,11 +36,26 @@ cargo test
   thumbnail grid, status bar, and fullscreen viewer.
 - `tests/folder_picker.rs` — Runtime integration tests for the full folder-picker flow.
 
+## Releases and install script
+
+- `release.yml` builds the current platform archives and calls the reusable
+  `release-legacy.yml` workflow for the legacy Linux builds:
+  - `linux-x86_64-legacy-24.04` (built on Ubuntu 24.04, glibc 2.39);
+  - `linux-x86_64-legacy` (built on Debian 11, glibc 2.31; built from the Debian archive
+    repositories because bullseye is EOL).
+- `generate_latest_json.py` computes the minimum glibc required by each Linux archive from its
+  `GLIBC_*` symbol versions (`objdump -T`) and stores it as `platforms.<key>.glibc`.
+- `install.sh` is uploaded as a release asset. It reads `latest.json`, picks the first Linux
+  platform whose `glibc` requirement is satisfied (`linux-x86_64`, `linux-x86_64-legacy-24.04`,
+  `linux-x86_64-legacy`), verifies SHA-256, and installs per-user.
+- `install.sh` reads `latest.json` with `sed`; keep the manifest pretty-printed with two-space
+  indentation and one scalar field per line.
+
 ## Rune dependency
 
 The Rune version is pinned in `Cargo.toml` and `.rune-pin.json`:
 
-- revision `02ea753afa308bac4fef10902babe9bd97935cd1` (`dev` branch, 2026-12-21);
+- revision `8e8f9d427fcb6773800aa33d78c2b2c0b476b7f9` (`dev` branch, 2026-12-22);
 - only the core `rune` crate with the `native-file-dialog` feature;
 - no `[patch.crates-io]` is needed: Rune has no patches at this revision.
 
@@ -80,5 +101,5 @@ rune inspect --socket /tmp/image77/image77.sock snap target/live.png
 ```
 
 Notes: the installed `rune` CLI may warn about a pin mismatch (`client rev … differs from server
-rev 02ea753…`); protocol v2 is still compatible. `snap` captures off the UI thread; show the result
+rev 8e8f9d4…`); protocol v2 is still compatible. `snap` captures off the UI thread; show the result
 to the user from a workspace path (e.g. `target/`, which is git-ignored).
