@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Generate latest.json for the image77 release workflow artifacts."""
+"""Generate the latest.json release manifest for image77.
+
+The manifest describes the published GitHub release: metadata, release notes,
+per-platform artifacts with download URLs and hashes, and source provenance.
+"""
 
 from __future__ import annotations
 
@@ -10,47 +14,87 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+SCHEMA_VERSION = 1
+NAME = "image77"
+
+# Platform keys follow the Tauri updater OS-ARCH convention
+# (linux/darwin/windows + x86_64/aarch64); archive file names stay user-friendly.
 ARTIFACTS = {
-    "linux-x86_64": "image77-linux-x86_64.tar.gz",
-    "macos-aarch64": "image77-macos-aarch64.tar.gz",
-    "macos-x86_64": "image77-macos-x86_64.tar.gz",
-    "windows-x86_64": "image77-windows-x86_64.zip",
+    "linux-x86_64": {
+        "file": "image77-linux-x86_64.tar.gz",
+        "target": "x86_64-unknown-linux-gnu",
+        "format": "tar.gz",
+    },
+    "darwin-aarch64": {
+        "file": "image77-macos-aarch64.tar.gz",
+        "target": "aarch64-apple-darwin",
+        "format": "tar.gz",
+    },
+    "darwin-x86_64": {
+        "file": "image77-macos-x86_64.tar.gz",
+        "target": "x86_64-apple-darwin",
+        "format": "tar.gz",
+    },
+    "windows-x86_64": {
+        "file": "image77-windows-x86_64.zip",
+        "target": "x86_64-pc-windows-msvc",
+        "format": "zip",
+    },
 }
 
 CHUNK_SIZE = 1024 * 1024
 
 
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
+def file_hashes(path: Path) -> tuple[str, str]:
+    """Return (sha256, sha512) hex digests computed in a single pass."""
+    sha256 = hashlib.sha256()
+    sha512 = hashlib.sha512()
     with path.open("rb") as file:
         for chunk in iter(lambda: file.read(CHUNK_SIZE), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+            sha256.update(chunk)
+            sha512.update(chunk)
+    return sha256.hexdigest(), sha512.hexdigest()
+
+
+def require_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise SystemExit(f"{name} environment variable is required")
+    return value
 
 
 def main() -> int:
-    tag = os.environ.get("TAG", "").strip()
-    if not tag:
-        print("TAG environment variable is required", file=sys.stderr)
-        return 1
+    tag = require_env("TAG")
+    repository = require_env("REPOSITORY")
+    release_url = require_env("RELEASE_URL")
+    workflow_run_url = require_env("WORKFLOW_RUN_URL")
+    commit_sha = require_env("COMMIT_SHA")
 
     published_at = os.environ.get("PUBLISHED_AT", "").strip()
     if not published_at:
         published_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
+    notes = os.environ.get("RELEASE_BODY", "").strip()
+    prerelease = os.environ.get("PRERELEASE", "").strip().lower() == "true"
+
     dist = Path(os.environ.get("DIST", "dist"))
 
-    artifacts = {}
+    platforms = {}
     missing = []
-    for key, filename in ARTIFACTS.items():
-        path = dist / filename
+    for key, spec in ARTIFACTS.items():
+        path = dist / spec["file"]
         if not path.is_file():
             missing.append(str(path))
             continue
-        artifacts[key] = {
-            "file": filename,
+        sha256, sha512 = file_hashes(path)
+        platforms[key] = {
+            "file": spec["file"],
+            "url": f"https://github.com/{repository}/releases/download/{tag}/{spec['file']}",
+            "target": spec["target"],
+            "format": spec["format"],
             "size": path.stat().st_size,
-            "sha256": sha256_file(path),
+            "sha256": sha256,
+            "sha512": sha512,
         }
 
     if missing:
@@ -59,16 +103,25 @@ def main() -> int:
 
     version = tag[1:] if tag.startswith("v") else tag
     manifest = {
+        "schemaVersion": SCHEMA_VERSION,
+        "name": NAME,
         "version": version,
         "tag": tag,
-        "published_at": published_at,
-        "artifacts": artifacts,
+        "channel": "stable",
+        "prerelease": prerelease,
+        "publishedAt": published_at,
+        "releaseUrl": release_url,
+        "notes": notes,
+        "platforms": platforms,
+        "source": {
+            "repository": f"https://github.com/{repository}",
+            "commit": commit_sha,
+            "workflowRun": workflow_run_url,
+        },
     }
 
     output = dist / "latest.json"
-    output.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {output} ({tag})")
     return 0
 
