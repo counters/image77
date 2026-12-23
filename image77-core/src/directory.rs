@@ -1,6 +1,5 @@
 //! Single-level directory reading, image classification, and metadata formatting.
 
-use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -67,18 +66,6 @@ pub fn classify_path(path: &Path) -> Option<FileKind> {
         Some(FileKind::Image)
     } else {
         None
-    }
-}
-
-/// Returns the extension label used by RAW placeholders, or an empty string.
-pub fn extension_label(path: &Path) -> Cow<'_, str> {
-    let Some(extension) = path.extension().and_then(OsStr::to_str) else {
-        return Cow::Borrowed("");
-    };
-    if extension.bytes().any(|byte| byte.is_ascii_lowercase()) {
-        Cow::Owned(extension.to_ascii_uppercase())
-    } else {
-        Cow::Borrowed(extension)
     }
 }
 

@@ -138,7 +138,7 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
     let press_path = Arc::clone(&shared_path);
     let open_path = Arc::clone(&shared_path);
     let open_key_path = shared_path;
-    let mut cell = col()
+    col()
         .key(key)
         .w(CELL_W)
         .h(CELL_H)
@@ -173,11 +173,7 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
                 .font(type_::LABEL)
                 .color(if selected { t.text } else { t.text_secondary })
                 .truncate(),
-        );
-    if selected {
-        cell = cell.focus_selected(true);
-    }
-    cell
+        )
 }
 
 fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {

@@ -28,7 +28,6 @@ pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
             && viewer.file.path.as_path() == done.path.as_ref()
             && viewer.request_id == done.request_id
         {
-            viewer.exif_rows.clear();
             viewer.exif = match done.result {
                 Ok(data) => {
                     viewer.exif_rows = exif_rows(&data);

@@ -58,6 +58,18 @@ pub struct ExifData {
     pub height: Option<u32>,
 }
 
+/// Clones a static-or-owned field while keeping `'static`, so borrowed strings stay zero-copy.
+///
+/// A macro rather than a helper: clippy's `ptr_arg` rejects the natural `&Cow` parameter.
+macro_rules! static_or_owned {
+    ($value:expr) => {
+        match $value {
+            Cow::Borrowed(text) => Cow::Borrowed(*text),
+            Cow::Owned(text) => Cow::Owned(text.clone()),
+        }
+    };
+}
+
 impl ExifData {
     /// Returns `true` when no metadata fields were found.
     pub fn is_empty(&self) -> bool {
@@ -73,22 +85,13 @@ impl ExifData {
                     .get(..make.len())
                     .is_some_and(|prefix| prefix.eq_ignore_ascii_case(make.as_bytes()));
                 if starts_with_make {
-                    Some(match model {
-                        Cow::Borrowed(text) => Cow::Borrowed(*text),
-                        Cow::Owned(text) => Cow::Owned(text.clone()),
-                    })
+                    Some(static_or_owned!(model))
                 } else {
                     Some(Cow::Owned(format!("{make} {model}")))
                 }
             }
-            (Some(make), None) => Some(match make {
-                Cow::Borrowed(text) => Cow::Borrowed(*text),
-                Cow::Owned(text) => Cow::Owned(text.clone()),
-            }),
-            (None, Some(model)) => Some(match model {
-                Cow::Borrowed(text) => Cow::Borrowed(*text),
-                Cow::Owned(text) => Cow::Owned(text.clone()),
-            }),
+            (Some(make), None) => Some(static_or_owned!(make)),
+            (None, Some(model)) => Some(static_or_owned!(model)),
             (None, None) => None,
         }
     }
@@ -522,13 +525,17 @@ fn rational(value: &[u8], little: bool, signed: bool) -> Option<(i64, i64)> {
     }
 }
 
+/// Reads an EXIF ASCII value, trimming ASCII padding with at most one allocation.
 fn ascii(value: &[u8]) -> Option<String> {
     let end = value
         .iter()
         .position(|&byte| byte == 0)
         .unwrap_or(value.len());
-    let text = String::from_utf8_lossy(&value[..end]).trim().to_string();
-    (!text.is_empty()).then_some(text)
+    let bytes = value[..end].trim_ascii();
+    if bytes.is_empty() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
 fn normalize_date(mut text: String) -> String {
