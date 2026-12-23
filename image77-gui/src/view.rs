@@ -8,7 +8,7 @@ mod toolbar;
 mod viewer;
 
 use rune::tok::{self, type_};
-use rune::{Align, Color, Cursor, Cx, El, col, el, row, text};
+use rune::{Align, Color, Cursor, Cx, El, col, el, row, text, text_static};
 
 use crate::app::{State, open_settings, request_folder};
 
@@ -86,7 +86,7 @@ fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
     let button = el()
         .key("open-folder")
         .role("button")
-        .label("Open folder")
+        .label_static("Open folder")
         .focusable(true)
         .disabled(s.picking)
         .press_on_return()
@@ -102,7 +102,7 @@ fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(request_folder)
         .child(
-            text("Open folder")
+            text_static("Open folder")
                 .a11y_hidden()
                 .font(type_::TITLE)
                 .color(button_text),
@@ -111,7 +111,7 @@ fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
     let settings_button = el()
         .key("open-settings")
         .role("button")
-        .label("Settings")
+        .label_static("Settings")
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
@@ -127,7 +127,7 @@ fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(open_settings)
         .child(
-            text("Settings")
+            text_static("Settings")
                 .a11y_hidden()
                 .font(type_::BODY)
                 .color(t.text),

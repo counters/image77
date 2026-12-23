@@ -1,23 +1,25 @@
 //! Directory tree selection, expansion, and keyboard navigation.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use super::loading::start_load;
 use super::state::State;
 
 /// Activates a tree directory row, toggling expansion and loading children when needed.
-pub(crate) fn toggle_tree_dir(state: &mut State, path: PathBuf) {
-    if !select_tree_dir(state, &path) {
+pub(crate) fn toggle_tree_dir(state: &mut State, path: &Path) {
+    if !select_tree_dir(state, path) {
         return;
     }
     let expanded = state
         .tree()
-        .and_then(|tree| tree.node(&path))
+        .and_then(|tree| tree.node(path))
         .is_some_and(|node| node.expanded && node.has_children());
     if expanded {
-        collapse_tree_dir(state, &path);
+        collapse_tree_dir(state, path);
     } else {
-        expand_tree_dir(state, &path);
+        expand_tree_dir(state, path);
     }
 }
 
@@ -35,44 +37,47 @@ fn select_tree_dir(state: &mut State, path: &Path) -> bool {
     };
     if selected_changed {
         state.selected_file = None;
+        state.selected_file_index = None;
         state.selected_image = None;
     }
     true
 }
 
 /// Moves selection to an adjacent visible tree row without wrapping past the tree root.
+///
+/// Returns the cached widget key of the newly selected row for keyboard focus.
 pub(crate) fn move_tree_selection(
     state: &mut State,
     path: &Path,
     offset: isize,
-) -> Option<PathBuf> {
-    let target = {
+) -> Option<Rc<str>> {
+    let (target_path, target_key) = {
         let tree = state.tree()?;
-        let rows = tree.visible_rows();
-        let index = rows.iter().position(|row| row.path == path)?;
-        let target = rows.get(index.checked_add_signed(offset)?)?;
-        target.path.clone()
+        let node = tree.adjacent_visible_node(path, offset)?;
+        (Arc::clone(node.shared_path()), Rc::clone(node.widget_key()))
     };
-    if !select_tree_dir(state, &target) {
+    if !select_tree_dir(state, &target_path) {
         return None;
     }
-    start_load(state, target.clone());
-    Some(target)
+    start_load(state, target_path);
+    Some(target_key)
 }
 
 /// Selects the parent of `path` when it belongs to the tree.
-pub(crate) fn select_parent_tree_dir(state: &mut State, path: &Path) -> Option<PathBuf> {
-    let parent = {
+///
+/// Returns the cached widget key of the parent row for keyboard focus.
+pub(crate) fn select_parent_tree_dir(state: &mut State, path: &Path) -> Option<Rc<str>> {
+    let (parent_path, parent_key) = {
         let tree = state.tree()?;
         let parent = path.parent()?;
-        tree.node(parent)?;
-        parent.to_path_buf()
+        let node = tree.node(parent)?;
+        (Arc::clone(node.shared_path()), Rc::clone(node.widget_key()))
     };
-    if !select_tree_dir(state, &parent) {
+    if !select_tree_dir(state, &parent_path) {
         return None;
     }
-    start_load(state, parent.clone());
-    Some(parent)
+    start_load(state, parent_path);
+    Some(parent_key)
 }
 
 /// Expands a tree directory and loads its children when needed.
@@ -81,7 +86,10 @@ pub(crate) fn expand_tree_dir(state: &mut State, path: &Path) {
         return;
     };
     tree.expand(path);
-    start_load(state, path.to_path_buf());
+    let Some(shared_path) = tree.node(path).map(|node| Arc::clone(node.shared_path())) else {
+        return;
+    };
+    start_load(state, shared_path);
 }
 
 /// Collapses a tree directory; hiding the selected descendant moves selection to it.
@@ -96,6 +104,7 @@ pub(crate) fn collapse_tree_dir(state: &mut State, path: &Path) {
     if selected_is_descendant {
         tree.select(path);
         state.selected_file = None;
+        state.selected_file_index = None;
         state.selected_image = None;
     }
 }

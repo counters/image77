@@ -1,6 +1,8 @@
 //! Pure directory-tree model: nodes, expansion state, and lazy load results.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::directory::{FolderContents, ImageFile};
 
@@ -32,11 +34,26 @@ pub struct Node {
     pub files: Vec<ImageFile>,
     /// Loaded subdirectories.
     pub children: Vec<Node>,
+    /// Shared row path retained for event handlers.
+    shared_path: Arc<Path>,
+    /// Shared display name reused by the view without allocating.
+    name_shared: Rc<str>,
+    /// Cached widget key for this row, formatted once per node.
+    widget_key: Rc<str>,
+    /// Cached widget keys aligned with `files`.
+    file_keys: Vec<Rc<str>>,
+    /// Shared file paths aligned with `files`.
+    file_paths: Vec<Arc<Path>>,
+    /// Shared file display names aligned with `files`.
+    file_names: Vec<Rc<str>>,
 }
 
 impl Node {
     fn new(path: PathBuf) -> Self {
         let name = display_name(&path);
+        let shared_path: Arc<Path> = Arc::from(path.as_path());
+        let name_shared: Rc<str> = Rc::from(name.as_str());
+        let widget_key: Rc<str> = Rc::from(row_key(&path));
         Self {
             path,
             name,
@@ -44,7 +61,43 @@ impl Node {
             state: LoadState::Idle,
             files: Vec::new(),
             children: Vec::new(),
+            shared_path,
+            name_shared,
+            widget_key,
+            file_keys: Vec::new(),
+            file_paths: Vec::new(),
+            file_names: Vec::new(),
         }
+    }
+
+    /// Returns the cached widget key for this tree row.
+    pub fn widget_key(&self) -> &Rc<str> {
+        &self.widget_key
+    }
+
+    /// Returns the shared directory path for event handlers.
+    pub fn shared_path(&self) -> &Arc<Path> {
+        &self.shared_path
+    }
+
+    /// Returns the shared display name reused by text elements.
+    pub fn name_shared(&self) -> &Rc<str> {
+        &self.name_shared
+    }
+
+    /// Returns the cached widget key for `files[index]`, when present.
+    pub fn file_key_at(&self, index: usize) -> Option<&Rc<str>> {
+        self.file_keys.get(index)
+    }
+
+    /// Returns the shared path for `files[index]`, when present.
+    pub fn file_path_at(&self, index: usize) -> Option<&Arc<Path>> {
+        self.file_paths.get(index)
+    }
+
+    /// Returns the shared display name for `files[index]`, when present.
+    pub fn file_name_at(&self, index: usize) -> Option<&Rc<str>> {
+        self.file_names.get(index)
     }
 
     fn find(&self, path: &Path) -> Option<&Node> {
@@ -53,6 +106,28 @@ impl Node {
         } else {
             self.children.iter().find_map(|child| child.find(path))
         }
+    }
+
+    fn find_with_route<'a>(&'a self, path: &Path, route: &mut Vec<usize>) -> Option<&'a Node> {
+        if self.path == path {
+            return Some(self);
+        }
+        for (index, child) in self.children.iter().enumerate() {
+            route.push(index);
+            if let Some(node) = child.find_with_route(path, route) {
+                return Some(node);
+            }
+            route.pop();
+        }
+        None
+    }
+
+    fn descend(&self, route: &[usize]) -> Option<&Node> {
+        let mut node = self;
+        for &index in route {
+            node = node.children.get(index)?;
+        }
+        Some(node)
     }
 
     fn find_mut(&mut self, path: &Path) -> Option<&mut Node> {
@@ -72,6 +147,30 @@ impl Node {
             LoadState::Loaded => !self.children.is_empty(),
             LoadState::Failed(_) => false,
         }
+    }
+
+    fn collect_visible<F: FnMut(&Node, usize)>(&self, depth: usize, f: &mut F) {
+        f(self, depth);
+        if self.expanded {
+            for child in &self.children {
+                child.collect_visible(depth + 1, f);
+            }
+        }
+    }
+
+    fn nth_visible<'a>(&'a self, wanted: usize, seen: &mut usize) -> Option<&'a Node> {
+        if *seen == wanted {
+            return Some(self);
+        }
+        *seen += 1;
+        if self.expanded {
+            for child in &self.children {
+                if let Some(node) = child.nth_visible(wanted, seen) {
+                    return Some(node);
+                }
+            }
+        }
+        None
     }
 
     fn collect_rows(&self, depth: usize, out: &mut Vec<Row>) {
@@ -109,23 +208,32 @@ pub struct Row {
 #[derive(Clone, Debug)]
 pub struct Tree {
     root: Node,
-    selected: Option<PathBuf>,
+    selected: Option<Arc<Path>>,
+    /// Child-index route from the root to the selected node for O(depth) lookups.
+    selected_route: Option<Vec<usize>>,
 }
 
 impl Tree {
     /// Creates a tree rooted at `root`, initially expanded.
     pub fn new(root: PathBuf) -> Self {
-        let mut node = Node::new(root.clone());
+        let mut node = Node::new(root);
         node.expanded = true;
+        let selected = Some(Arc::clone(&node.shared_path));
         Self {
             root: node,
-            selected: Some(root),
+            selected,
+            selected_route: Some(Vec::new()),
         }
     }
 
     /// Path of the root directory.
     pub fn root_path(&self) -> &Path {
         &self.root.path
+    }
+
+    /// Root node of the tree.
+    pub fn root_node(&self) -> &Node {
+        &self.root
     }
 
     /// Path of the currently selected directory.
@@ -138,14 +246,33 @@ impl Tree {
         self.root.find(path)
     }
 
+    /// Returns the currently selected node without scanning the whole tree.
+    pub fn selected_node(&self) -> Option<&Node> {
+        self.selected.as_deref()?;
+        self.root.descend(self.selected_route.as_deref()?)
+    }
+
     /// Selects `path` if it exists in the tree.
     pub fn select(&mut self, path: &Path) -> bool {
-        if self.root.find(path).is_some() {
-            self.selected = Some(path.to_path_buf());
-            true
-        } else {
-            false
-        }
+        let mut route = Vec::new();
+        let Some(node) = self.root.find_with_route(path, &mut route) else {
+            return false;
+        };
+        self.selected = Some(Arc::clone(&node.shared_path));
+        self.selected_route = Some(route);
+        true
+    }
+
+    fn refresh_selected_route(&mut self) {
+        let Some(selected) = self.selected.as_deref() else {
+            self.selected_route = None;
+            return;
+        };
+        let mut route = Vec::new();
+        self.selected_route = self
+            .root
+            .find_with_route(selected, &mut route)
+            .map(|_| route);
     }
 
     /// Marks a node expanded.
@@ -201,20 +328,59 @@ impl Tree {
         }
         match result {
             Ok(contents) => {
+                let FolderContents { directories, files } = contents;
+                let mut file_keys = Vec::with_capacity(files.len());
+                let mut file_paths = Vec::with_capacity(files.len());
+                let mut file_names = Vec::with_capacity(files.len());
+                for file in &files {
+                    file_keys.push(Rc::from(file_key(&file.path)));
+                    file_paths.push(Arc::from(file.path.as_path()));
+                    file_names.push(Rc::from(file.name.as_str()));
+                }
+                node.file_keys = file_keys;
+                node.file_paths = file_paths;
+                node.file_names = file_names;
                 node.state = LoadState::Loaded;
-                node.files = contents.files;
-                node.children = contents.directories.into_iter().map(Node::new).collect();
+                node.files = files;
+                node.children = directories.into_iter().map(Node::new).collect();
             }
             Err(error) => {
                 node.state = LoadState::Failed(error);
                 node.files.clear();
+                node.file_keys.clear();
+                node.file_paths.clear();
+                node.file_names.clear();
                 node.children.clear();
             }
         }
+        self.refresh_selected_route();
         true
     }
 
-    /// Flattens visible nodes into rows in display order.
+    /// Visits visible nodes in display order together with their depth.
+    pub fn for_each_visible(&self, mut f: impl FnMut(&Node, usize)) {
+        self.root.collect_visible(0, &mut f);
+    }
+
+    /// Returns the visible node `offset` rows away from `path`.
+    pub fn adjacent_visible_node(&self, path: &Path, offset: isize) -> Option<&Node> {
+        let mut target_index = None;
+        let mut visible_count = 0usize;
+        self.for_each_visible(|node, _| {
+            if node.path == path {
+                target_index = Some(visible_count);
+            }
+            visible_count += 1;
+        });
+        let wanted = target_index?.checked_add_signed(offset)?;
+        if wanted >= visible_count {
+            return None;
+        }
+        let mut seen = 0usize;
+        self.root.nth_visible(wanted, &mut seen)
+    }
+
+    /// Flattens visible nodes into owned rows in display order.
     pub fn visible_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         self.root.collect_rows(0, &mut rows);

@@ -2,15 +2,16 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use rune::{Image, ImageCache, Waker};
+use rune::{Image, ImageCache, TextStr, Waker};
 
 use image77_core::directory::{self, ImageFile};
 use image77_core::exif::ExifData;
 use image77_core::settings::Settings;
-use image77_core::tree::{LoadState, Tree};
+use image77_core::tree::{LoadState, Node, Tree};
 use image77_storage::Database;
 
 /// Viewer toolbar height in logical points.
@@ -30,13 +31,13 @@ pub(crate) fn viewer_image_box(window_size: (f32, f32)) -> [f32; 2] {
 }
 
 pub(super) struct LoadResult {
-    pub(super) path: PathBuf,
+    pub(super) path: Arc<Path>,
     pub(super) request_id: u64,
     pub(super) result: Result<directory::FolderContents, String>,
 }
 
 pub(super) struct ExifResult {
-    pub(super) path: PathBuf,
+    pub(super) path: Arc<Path>,
     pub(super) request_id: u64,
     pub(super) result: Result<ExifData, String>,
 }
@@ -47,6 +48,14 @@ pub struct PreviewEntry {
     pub image: Image,
     /// Whether decoding has finished (successfully or with an error).
     pub done: bool,
+}
+
+/// One pre-rendered EXIF metadata row displayed in the viewer panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExifRow {
+    pub(crate) label: &'static str,
+    pub(crate) key: &'static str,
+    pub(crate) value: TextStr,
 }
 
 /// Background loading state of EXIF metadata for the fullscreen viewer.
@@ -73,6 +82,12 @@ pub struct Viewer {
     pub request_id: u64,
     /// Current EXIF loading state.
     pub exif: ExifState,
+    /// Pre-rendered EXIF rows, rebuilt once when metadata finishes loading.
+    pub(crate) exif_rows: Vec<ExifRow>,
+    /// Index of the file in the current folder, for O(1) navigation.
+    pub(super) file_index: usize,
+    /// Shared file name reused by viewer elements without allocating.
+    pub(crate) name_shared: Rc<str>,
 }
 
 impl Viewer {
@@ -94,10 +109,14 @@ pub struct State {
     pub tree: Option<Tree>,
     /// Image selected in the thumbnail grid, if any.
     pub selected_file: Option<PathBuf>,
-    pub(super) selected_image: Option<(PathBuf, Image)>,
+    /// Index of `selected_file` in the current folder, when known.
+    pub(super) selected_file_index: Option<usize>,
+    pub(super) selected_image: Option<(Arc<Path>, Image)>,
     pub(super) selected_image_ready: bool,
     /// Retained thumbnail previews for the image files of the current folder.
     pub previews: HashMap<PathBuf, PreviewEntry>,
+    /// Directory whose image files are currently synced into `previews`.
+    pub(super) previews_synced: Option<Arc<Path>>,
     /// Fullscreen viewer, when an image is open.
     pub viewer: Option<Viewer>,
     /// Whether the pointer currently hovers the fullscreen image frame.
@@ -131,9 +150,11 @@ impl Default for State {
             picking: false,
             tree: None,
             selected_file: None,
+            selected_file_index: None,
             selected_image: None,
             selected_image_ready: true,
             previews: HashMap::new(),
+            previews_synced: None,
             viewer: None,
             viewer_nav_hover: false,
             settings: Settings::default(),
@@ -157,29 +178,72 @@ impl State {
         self.tree.as_ref()
     }
 
+    /// Returns the node of the currently selected directory, when present.
+    pub(crate) fn current_node(&self) -> Option<&Node> {
+        self.tree.as_ref()?.selected_node()
+    }
+
     /// Returns the files of the currently selected directory once loaded.
     pub fn current_files(&self) -> Option<&[ImageFile]> {
-        let tree = self.tree.as_ref()?;
-        let node = tree.node(tree.selected()?)?;
+        let node = self.current_node()?;
         matches!(node.state, LoadState::Loaded).then_some(node.files.as_slice())
+    }
+
+    /// Returns the cached widget key for `index` in the currently loaded directory.
+    pub(crate) fn current_file_key(&self, index: usize) -> Option<&str> {
+        let node = self.current_node()?;
+        if !matches!(node.state, LoadState::Loaded) {
+            return None;
+        }
+        node.file_key_at(index).map(|key| key.as_ref())
+    }
+
+    /// Returns `index` and the file entry for `path` in the currently loaded directory.
+    pub(crate) fn file_with_index(&self, path: &Path) -> Option<(usize, &ImageFile)> {
+        let files = self.current_files()?;
+        if let Some(index) = self.selected_file_index
+            && self.selected_file.as_deref() == Some(path)
+            && let Some(file) = files.get(index)
+            && file.path.as_path() == path
+        {
+            return Some((index, file));
+        }
+        files
+            .iter()
+            .enumerate()
+            .find(|(_, file)| file.path.as_path() == path)
+    }
+
+    /// Returns the shared path for `index` in the currently loaded directory.
+    pub(crate) fn current_file_path(&self, index: usize) -> Option<Arc<Path>> {
+        let node = self.current_node()?;
+        if !matches!(node.state, LoadState::Loaded) {
+            return None;
+        }
+        node.file_path_at(index).cloned()
     }
 
     /// Returns the loading state of the currently selected directory.
     pub fn current_state(&self) -> Option<&LoadState> {
-        let tree = self.tree.as_ref()?;
-        Some(&tree.node(tree.selected()?)?.state)
+        Some(&self.current_node()?.state)
     }
 
     /// Looks up an image file in the currently loaded directory.
     pub fn find_file(&self, path: &Path) -> Option<&ImageFile> {
-        self.current_files()?.iter().find(|file| file.path == path)
+        self.file_with_index(path).map(|(_, file)| file)
+    }
+
+    /// Returns the currently selected file without scanning the folder on the common path.
+    pub(crate) fn selected_file_entry(&self) -> Option<&ImageFile> {
+        let path = self.selected_file.as_deref()?;
+        self.file_with_index(path).map(|(_, file)| file)
     }
 
     /// Returns the retained preview for the selected image, when ready or decoding.
     pub fn selected_image(&self) -> Option<&Image> {
         let selected = self.selected_file.as_deref()?;
         let (path, image) = self.selected_image.as_ref()?;
-        (path == selected).then_some(image)
+        (path.as_ref() == selected).then_some(image)
     }
 
     /// Returns the retained preview entry for a path, if any.

@@ -25,15 +25,19 @@ fn apply_folder_result(state: &mut State, result: FileDialogResult) {
     state.picking = false;
     match result {
         Ok(Some(path)) => {
-            state.selected = Some(path.clone());
+            let tree = Tree::new(path);
+            state.selected = Some(tree.root_path().to_path_buf());
             state.error = None;
             state.selected_file = None;
+            state.selected_file_index = None;
             state.selected_image = None;
             state.previews.clear();
+            state.previews_synced = None;
             state.viewer = None;
             state.viewer_nav_hover = false;
-            state.tree = Some(Tree::new(path.clone()));
-            start_load(state, path);
+            let root_path = std::sync::Arc::clone(tree.root_node().shared_path());
+            state.tree = Some(tree);
+            start_load(state, root_path);
         }
         Ok(None) => {}
         Err(error) => state.error = Some(error.to_string()),

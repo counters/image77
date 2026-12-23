@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, row, text};
+use rune::{Color, Cursor, El, row, text, text_static};
 
 use crate::app::{State, open_settings, request_folder};
 use crate::view::error_color;
@@ -35,7 +35,7 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
     let change_button = rune::el()
         .key("change-folder")
         .role("button")
-        .label("Change folder")
+        .label_static("Change folder")
         .focusable(true)
         .disabled(s.picking)
         .press_on_return()
@@ -50,7 +50,7 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(request_folder)
         .child(
-            text("Change folder")
+            text_static("Change folder")
                 .a11y_hidden()
                 .font(type_::TITLE)
                 .color(button_text),
@@ -59,7 +59,7 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
     let settings_button = rune::el()
         .key("open-settings")
         .role("button")
-        .label("Settings")
+        .label_static("Settings")
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
@@ -73,7 +73,7 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(open_settings)
         .child(
-            text("Settings")
+            text_static("Settings")
                 .a11y_hidden()
                 .font(type_::LABEL)
                 .color(t.text),
@@ -90,7 +90,7 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .child(change_button)
         .child(
-            text(root.display().to_string())
+            text(format_args!("{}", root.display()))
                 .key("selected-path")
                 .grow(1.0)
                 .min_w(0.0)

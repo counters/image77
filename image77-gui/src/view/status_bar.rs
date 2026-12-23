@@ -1,18 +1,23 @@
 //! Bottom status bar showing details for the selected image, as in a file manager.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
 use rune::tok::{self, type_};
-use rune::{El, row, text};
+use rune::{El, row, text, text_static};
 
 use crate::app::State;
-use image77_core::directory::{FileKind, ImageFile, extension_label, format_modified, format_size};
+use image77_core::directory::{
+    ExtensionDisplay, FileKind, ImageFile, ModifiedDisplay, SizeDisplay,
+};
 
 /// Builds the bottom status bar for the folder browser.
 pub fn status_bar(s: &State, t: &tok::Theme) -> El {
-    let details = selected_file(s)
-        .map(|file| describe_file(s, file))
+    let details: Cow<'static, str> = selected_file(s)
+        .map(|file| Cow::Owned(describe_file(s, file)))
         .unwrap_or_else(|| item_summary(s));
 
-    row()
+    let mut bar = row()
         .key("status-bar")
         .w_full()
         .h(28.0)
@@ -20,62 +25,76 @@ pub fn status_bar(s: &State, t: &tok::Theme) -> El {
         .px(12.0)
         .fill(t.card)
         .border_sides([1.0, 0.0, 0.0, 0.0], t.separator)
-        .role("status")
-        .label(details.clone())
-        .child(
-            text(details)
-                .key("status-text")
-                .w_full()
-                .min_w(0.0)
-                .font(type_::LABEL)
-                .color(t.text_secondary)
-                .truncate_middle(),
-        )
+        .role("status");
+    match details {
+        Cow::Borrowed(details) => {
+            bar = bar
+                .label_static(details)
+                .child(style_status_text(text_static(details), t));
+        }
+        Cow::Owned(details) => {
+            let summary = style_status_text(text(details.as_str()), t);
+            bar = bar.label(details).child(summary);
+        }
+    }
+    bar
+}
+
+fn style_status_text(summary: El, t: &tok::Theme) -> El {
+    summary
+        .key("status-text")
+        .w_full()
+        .min_w(0.0)
+        .font(type_::LABEL)
+        .color(t.text_secondary)
+        .truncate_middle()
 }
 
 fn selected_file(s: &State) -> Option<&ImageFile> {
-    let path = s.selected_file.as_deref()?;
-    s.find_file(path)
+    s.selected_file_entry()
 }
 
-fn item_summary(s: &State) -> String {
+fn item_summary(s: &State) -> Cow<'static, str> {
     match s.current_files() {
         Some(files) => match files.len() {
-            0 => "No images".into(),
-            1 => "1 item".into(),
-            count => format!("{count} items"),
+            0 => Cow::Borrowed("No images"),
+            1 => Cow::Borrowed("1 item"),
+            count => Cow::Owned(format!("{count} items")),
         },
-        None => String::new(),
+        None => Cow::Borrowed(""),
     }
 }
 
 fn describe_file(s: &State, file: &ImageFile) -> String {
-    let mut parts = vec![
-        file.name.clone(),
-        format_size(file.size),
-        format_modified(file.modified),
-    ];
-    let extension = extension_label(&file.path);
+    let mut details = String::with_capacity(file.name.len() + 64);
+    details.push_str(&file.name);
+    let _ = write!(
+        details,
+        " \u{00b7} {} \u{00b7} {}",
+        SizeDisplay(file.size),
+        ModifiedDisplay(file.modified)
+    );
+    let extension = ExtensionDisplay(&file.path);
     match file.kind {
         FileKind::Image => {
             if let Some([width, height]) = image_dimensions(s) {
-                parts.push(format!("{width} \u{00d7} {height} px"));
+                let _ = write!(details, " \u{00b7} {width} \u{00d7} {height} px");
             }
             if extension.is_empty() {
-                parts.push("Image".into());
+                details.push_str(" \u{00b7} Image");
             } else {
-                parts.push(format!("{extension} image"));
+                let _ = write!(details, " \u{00b7} {extension} image");
             }
         }
         FileKind::Raw => {
             if extension.is_empty() {
-                parts.push("RAW".into());
+                details.push_str(" \u{00b7} RAW");
             } else {
-                parts.push(format!("{extension} RAW"));
+                let _ = write!(details, " \u{00b7} {extension} RAW");
             }
         }
     }
-    parts.join(" \u{00b7} ")
+    details
 }
 
 fn image_dimensions(s: &State) -> Option<[u32; 2]> {

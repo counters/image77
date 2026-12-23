@@ -2,7 +2,7 @@
 
 use image77_core::settings::LanguagePreference;
 use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, col, el, row, text};
+use rune::{Color, Cursor, El, col, el, row, text, text_static};
 
 use crate::app::{State, close_settings, select_language};
 use crate::view::error_color;
@@ -15,7 +15,7 @@ pub fn settings_dialog(s: &State, t: &tok::Theme, dark: bool) -> El {
     let close_button = el()
         .key("settings-close")
         .role("button")
-        .label("Close")
+        .label_static("Close")
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
@@ -28,12 +28,17 @@ pub fn settings_dialog(s: &State, t: &tok::Theme, dark: bool) -> El {
         .press_fill(t.press)
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(close_settings)
-        .child(text("Close").a11y_hidden().font(type_::LABEL).color(t.text));
+        .child(
+            text_static("Close")
+                .a11y_hidden()
+                .font(type_::LABEL)
+                .color(t.text),
+        );
 
     let mut dialog = col()
         .key("settings-dialog")
         .role("dialog")
-        .label("Settings")
+        .label_static("Settings")
         .modal(true, close_settings)
         .w(DIALOG_W)
         .padding(tok::space::S6)
@@ -43,7 +48,7 @@ pub fn settings_dialog(s: &State, t: &tok::Theme, dark: bool) -> El {
         .border(1.0, t.card_border)
         .shadow(8.0, 28.0, t.shadow)
         .child(
-            text("Settings")
+            text_static("Settings")
                 .key("settings-title")
                 .font(type_::TITLE)
                 .color(t.text),
@@ -54,7 +59,7 @@ pub fn settings_dialog(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .w_full()
                 .gap(tok::space::S2)
                 .child(
-                    text("Language")
+                    text_static("Language")
                         .key("settings-language-label")
                         .font(type_::SECTION)
                         .color(t.text_secondary),
@@ -111,7 +116,7 @@ fn language_options(s: &State, t: &tok::Theme, accent: Color) -> El {
     let mut group = col()
         .key("settings-language-options")
         .role("radiogroup")
-        .label("Language")
+        .label_static("Language")
         .w_full()
         .gap(tok::space::S1);
     for (preference, key, label) in OPTIONS {
@@ -126,7 +131,7 @@ fn language_options(s: &State, t: &tok::Theme, accent: Color) -> El {
         group = group.child(
             el().key(key)
                 .role("radio")
-                .label(label)
+                .label_static(label)
                 .checked(selected)
                 .focusable(true)
                 .press_on_return()
@@ -148,7 +153,7 @@ fn language_options(s: &State, t: &tok::Theme, accent: Color) -> El {
                 .on_press(move |s: &mut State| select_language(s, preference))
                 .child(indicator)
                 .child(
-                    text(label)
+                    text_static(label)
                         .font(type_::BODY)
                         .color(if selected { t.text } else { t.text_secondary })
                         .a11y_hidden(),

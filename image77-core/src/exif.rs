@@ -3,6 +3,7 @@
 //! The parser is deliberately tolerant: malformed or missing metadata yields an empty result
 //! instead of failing the viewer.
 
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::Path;
 
@@ -16,41 +17,41 @@ const MAX_VALUE_BYTES: usize = 256 * 1024;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExifData {
     /// Camera manufacturer.
-    pub make: Option<String>,
+    pub make: Option<Cow<'static, str>>,
     /// Camera model.
-    pub model: Option<String>,
+    pub model: Option<Cow<'static, str>>,
     /// Lens model.
-    pub lens_model: Option<String>,
+    pub lens_model: Option<Cow<'static, str>>,
     /// Capture date and time, normalized to `YYYY-MM-DD HH:MM:SS`.
-    pub date_taken: Option<String>,
+    pub date_taken: Option<Cow<'static, str>>,
     /// Shutter speed, for example `1/125 s`.
-    pub exposure_time: Option<String>,
+    pub exposure_time: Option<Cow<'static, str>>,
     /// Aperture, for example `f/2.8`.
-    pub f_number: Option<String>,
+    pub f_number: Option<Cow<'static, str>>,
     /// Sensitivity, for example `ISO 400`.
-    pub iso: Option<String>,
+    pub iso: Option<Cow<'static, str>>,
     /// Focal length, for example `50 mm`.
-    pub focal_length: Option<String>,
+    pub focal_length: Option<Cow<'static, str>>,
     /// 35 mm equivalent focal length.
-    pub focal_length_35mm: Option<String>,
+    pub focal_length_35mm: Option<Cow<'static, str>>,
     /// Exposure compensation, for example `+0.3 EV`.
-    pub exposure_bias: Option<String>,
+    pub exposure_bias: Option<Cow<'static, str>>,
     /// Flash summary.
-    pub flash: Option<String>,
+    pub flash: Option<Cow<'static, str>>,
     /// White balance mode.
-    pub white_balance: Option<String>,
+    pub white_balance: Option<Cow<'static, str>>,
     /// Metering mode.
-    pub metering_mode: Option<String>,
+    pub metering_mode: Option<Cow<'static, str>>,
     /// Exposure program.
-    pub exposure_program: Option<String>,
+    pub exposure_program: Option<Cow<'static, str>>,
     /// Software that produced the file.
-    pub software: Option<String>,
+    pub software: Option<Cow<'static, str>>,
     /// Artist tag.
-    pub artist: Option<String>,
+    pub artist: Option<Cow<'static, str>>,
     /// Copyright tag.
-    pub copyright: Option<String>,
+    pub copyright: Option<Cow<'static, str>>,
     /// Image orientation.
-    pub orientation: Option<String>,
+    pub orientation: Option<Cow<'static, str>>,
     /// Pixel width recorded in EXIF, when present.
     pub width: Option<u32>,
     /// Pixel height recorded in EXIF, when present.
@@ -64,20 +65,30 @@ impl ExifData {
     }
 
     /// Combines manufacturer and model into one display string.
-    pub fn camera_name(&self) -> Option<String> {
+    pub fn camera_name(&self) -> Option<Cow<'static, str>> {
         match (&self.make, &self.model) {
             (Some(make), Some(model)) => {
-                if model
-                    .to_ascii_lowercase()
-                    .starts_with(&make.to_ascii_lowercase())
-                {
-                    Some(model.clone())
+                let starts_with_make = model
+                    .as_bytes()
+                    .get(..make.len())
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(make.as_bytes()));
+                if starts_with_make {
+                    Some(match model {
+                        Cow::Borrowed(text) => Cow::Borrowed(*text),
+                        Cow::Owned(text) => Cow::Owned(text.clone()),
+                    })
                 } else {
-                    Some(format!("{make} {model}"))
+                    Some(Cow::Owned(format!("{make} {model}")))
                 }
             }
-            (None, Some(model)) => Some(model.clone()),
-            (Some(make), None) => Some(make.clone()),
+            (Some(make), None) => Some(match make {
+                Cow::Borrowed(text) => Cow::Borrowed(*text),
+                Cow::Owned(text) => Cow::Owned(text.clone()),
+            }),
+            (None, Some(model)) => Some(match model {
+                Cow::Borrowed(text) => Cow::Borrowed(*text),
+                Cow::Owned(text) => Cow::Owned(text.clone()),
+            }),
             (None, None) => None,
         }
     }
@@ -89,7 +100,11 @@ impl ExifData {
 /// are reported as errors.
 pub fn read(path: &Path) -> Result<ExifData, String> {
     let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let mut bytes = Vec::new();
+    let capacity = file
+        .metadata()
+        .map(|metadata| metadata.len().min(MAX_METADATA_BYTES) as usize)
+        .unwrap_or(0);
+    let mut bytes = Vec::with_capacity(capacity);
     file.take(MAX_METADATA_BYTES)
         .read_to_end(&mut bytes)
         .map_err(|error| error.to_string())?;
@@ -345,63 +360,63 @@ fn apply_tag(tag: u16, typ: u16, value: &[u8], little: bool, out: &mut ExifData)
         }
         0x010F => {
             if let Some(text) = ascii(value) {
-                out.make = Some(text);
+                out.make = Some(Cow::Owned(text));
             }
         }
         0x0110 => {
             if let Some(text) = ascii(value) {
-                out.model = Some(text);
+                out.model = Some(Cow::Owned(text));
             }
         }
         0x0112 => {
             if let Some(code) = unsigned_value(value, typ, little) {
-                out.orientation = Some(orientation_text(code).into());
+                out.orientation = Some(Cow::Borrowed(orientation_text(code)));
             }
         }
         0x0131 => {
             if let Some(text) = ascii(value) {
-                out.software = Some(text);
+                out.software = Some(Cow::Owned(text));
             }
         }
         0x0132 | 0x9003 => {
             if let Some(text) = ascii(value) {
-                out.date_taken = Some(normalize_date(&text));
+                out.date_taken = Some(Cow::Owned(normalize_date(text)));
             }
         }
         0x013B => {
             if let Some(text) = ascii(value) {
-                out.artist = Some(text);
+                out.artist = Some(Cow::Owned(text));
             }
         }
         0x8298 => {
             if let Some(text) = ascii(value) {
-                out.copyright = Some(text);
+                out.copyright = Some(Cow::Owned(text));
             }
         }
         0x829A => {
             if let Some((num, den)) = rational(value, little, false)
                 && let Some(text) = format_exposure(num, den)
             {
-                out.exposure_time = Some(text);
+                out.exposure_time = Some(Cow::Owned(text));
             }
         }
         0x829D => {
             if let Some((num, den)) = rational(value, little, false)
                 && let Some(text) = format_decimal_ratio(num, den, 1)
             {
-                out.f_number = Some(format!("f/{text}"));
+                out.f_number = Some(Cow::Owned(format!("f/{text}")));
             }
         }
         0x8822 => {
             if let Some(code) = unsigned_value(value, typ, little) {
-                out.exposure_program = Some(exposure_program_text(code).into());
+                out.exposure_program = Some(Cow::Borrowed(exposure_program_text(code)));
             }
         }
         0x8827 | 0x8833 => {
             if let Some(code) = unsigned_value(value, typ, little)
                 && code > 0
             {
-                out.iso = Some(format!("ISO {code}"));
+                out.iso = Some(Cow::Owned(format!("ISO {code}")));
             }
         }
         0x9204 => {
@@ -411,48 +426,45 @@ fn apply_tag(tag: u16, typ: u16, value: &[u8], little: bool, out: &mut ExifData)
                 let bias = num as f64 / den as f64;
                 let formatted = trim_decimal(bias, 1);
                 let prefix = if bias > 0.0 { "+" } else { "" };
-                out.exposure_bias = Some(format!("{prefix}{formatted} EV"));
+                out.exposure_bias = Some(Cow::Owned(format!("{prefix}{formatted} EV")));
             }
         }
         0x9207 => {
             if let Some(code) = unsigned_value(value, typ, little) {
-                out.metering_mode = Some(metering_text(code).into());
+                out.metering_mode = Some(Cow::Borrowed(metering_text(code)));
             }
         }
         0x9209 => {
             if let Some(code) = unsigned_value(value, typ, little) {
-                out.flash = Some(flash_text(code).into());
+                out.flash = Some(Cow::Borrowed(flash_text(code)));
             }
         }
         0x920A => {
             if let Some((num, den)) = rational(value, little, false)
                 && let Some(text) = format_decimal_ratio(num, den, 1)
             {
-                out.focal_length = Some(format!("{text} mm"));
+                out.focal_length = Some(Cow::Owned(format!("{text} mm")));
             }
         }
         0xA403 => {
             if let Some(code) = unsigned_value(value, typ, little) {
-                out.white_balance = Some(
-                    match code {
-                        0 => "Auto",
-                        1 => "Manual",
-                        _ => "Unknown",
-                    }
-                    .into(),
-                );
+                out.white_balance = Some(Cow::Borrowed(match code {
+                    0 => "Auto",
+                    1 => "Manual",
+                    _ => "Unknown",
+                }));
             }
         }
         0xA405 => {
             if let Some(code) = unsigned_value(value, typ, little)
                 && code > 0
             {
-                out.focal_length_35mm = Some(format!("{code} mm"));
+                out.focal_length_35mm = Some(Cow::Owned(format!("{code} mm")));
             }
         }
         0xA434 => {
             if let Some(text) = ascii(value) {
-                out.lens_model = Some(text);
+                out.lens_model = Some(Cow::Owned(text));
             }
         }
         _ => {}
@@ -519,7 +531,7 @@ fn ascii(value: &[u8]) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-fn normalize_date(text: &str) -> String {
+fn normalize_date(mut text: String) -> String {
     let bytes = text.as_bytes();
     if bytes.len() >= 19
         && bytes.get(4) == Some(&b':')
@@ -527,16 +539,12 @@ fn normalize_date(text: &str) -> String {
         && bytes.get(13) == Some(&b':')
         && bytes.get(16) == Some(&b':')
     {
-        format!(
-            "{}-{}-{}{}",
-            &text[0..4],
-            &text[5..7],
-            &text[8..10],
-            &text[10..]
-        )
-    } else {
-        text.to_string()
+        let mut bytes = text.into_bytes();
+        bytes[4] = b'-';
+        bytes[7] = b'-';
+        text = String::from_utf8(bytes).unwrap_or_default();
     }
+    text
 }
 
 fn trim_decimal(value: f64, decimals: usize) -> String {
