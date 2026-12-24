@@ -78,7 +78,12 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         .and_then(|image| image.intrinsic_size())
         .map(|[width, height]| [width.round() as u32, height.round() as u32])
         .or_else(|| match &viewer.exif {
-            ExifState::Ready(data) => data.width.zip(data.height).map(|(w, h)| [w, h]),
+            ExifState::Ready(Some(data)) => match data.as_ref() {
+                image77_core::exif::ExifData::Photo(photo) => {
+                    photo.width.zip(photo.height).map(|(w, h)| [w, h])
+                }
+                image77_core::exif::ExifData::AiGen(_) => None,
+            },
             _ => None,
         });
 
@@ -335,17 +340,17 @@ fn metadata_panel(viewer: &Viewer, dimensions: Option<[u32; 2]>, t: &tok::Theme)
         .mt(8.0)
         .gap(8.0)
         .key("viewer-exif")
-        .child(text_static("EXIF").font(type_::SECTION).color(t.text));
+        .child(text_static("Metadata").font(type_::SECTION).color(t.text));
     match &viewer.exif {
         ExifState::Loading => {
-            exif_section = exif_section.child(metadata_note("Loading EXIF\u{2026}", t));
+            exif_section = exif_section.child(metadata_note("Loading metadata\u{2026}", t));
         }
         ExifState::Failed(_) => {
-            exif_section = exif_section.child(metadata_note("EXIF metadata is unavailable", t));
+            exif_section = exif_section.child(metadata_note("Metadata is unavailable", t));
         }
         ExifState::Ready(_) => {
             if viewer.exif_rows.is_empty() {
-                exif_section = exif_section.child(metadata_note("No EXIF metadata", t));
+                exif_section = exif_section.child(metadata_note("No metadata", t));
             } else {
                 for row in &viewer.exif_rows {
                     exif_section = exif_section.child(metadata_row(

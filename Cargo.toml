@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["image77-core", "image77-storage", "image77-gui"]
+members = ["image77-exif", "image77-core", "image77-storage", "image77-gui"]
 default-members = ["image77-gui"]
 
 [workspace.package]
@@ -11,6 +11,8 @@ publish = false
 
 [workspace.dependencies]
 image77-core = { path = "image77-core" }
+image77-exif = { path = "image77-exif" }
 image77-storage = { path = "image77-storage" }
+miniz_oxide = "0.9.1"
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
 stoolap = { version = "0.5.2", default-features = false }
