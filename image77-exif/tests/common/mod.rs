@@ -251,6 +251,86 @@ pub fn webp_with_exif(tiff: &[u8]) -> Vec<u8> {
     webp
 }
 
+pub fn raw_profile_text(name: &str, data: &[u8]) -> String {
+    let hex: String = data.iter().map(|byte| format!("{byte:02x}")).collect();
+    let mut text = format!("\n{name}\n      {}\n", data.len());
+    for line in hex.as_bytes().chunks(72) {
+        text.push_str(std::str::from_utf8(line).expect("hex digits are ASCII"));
+        text.push('\n');
+    }
+    text
+}
+
+pub fn bmff_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(8 + payload.len());
+    bytes.extend_from_slice(&((8 + payload.len()) as u32).to_be_bytes());
+    bytes.extend_from_slice(kind);
+    bytes.extend_from_slice(payload);
+    bytes
+}
+
+pub fn ftyp_box(major: &[u8; 4], compatible: &[&[u8; 4]]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(8 + compatible.len() * 4);
+    payload.extend_from_slice(major);
+    payload.extend_from_slice(&[0, 0, 0, 0]);
+    for brand in compatible {
+        payload.extend_from_slice(*brand);
+    }
+    bmff_box(b"ftyp", &payload)
+}
+
+pub fn heif_with_exif(major: &[u8; 4], compatible: &[&[u8; 4]], tiff: &[u8]) -> Vec<u8> {
+    let mut exif = 6u32.to_be_bytes().to_vec();
+    exif.extend_from_slice(b"Exif\0\0");
+    exif.extend_from_slice(tiff);
+    let ftyp = ftyp_box(major, compatible);
+    let mut data_offset = 0u32;
+    loop {
+        let infe = bmff_box(
+            b"infe",
+            &[
+                &[2, 0, 0, 0][..],
+                &1u16.to_be_bytes(),
+                &0u16.to_be_bytes(),
+                b"Exif\0",
+            ]
+            .concat(),
+        );
+        let iinf = bmff_box(
+            b"iinf",
+            &[&[0, 0, 0, 0][..], &1u16.to_be_bytes(), &infe].concat(),
+        );
+        let mut iloc_payload = vec![0, 0, 0, 0, 0x44, 0x00, 0, 1, 0, 1, 0, 0, 0, 1];
+        iloc_payload.extend_from_slice(&data_offset.to_be_bytes());
+        iloc_payload.extend_from_slice(&(exif.len() as u32).to_be_bytes());
+        let iloc = bmff_box(b"iloc", &iloc_payload);
+        let meta = bmff_box(b"meta", &[&[0, 0, 0, 0][..], &iinf, &iloc].concat());
+        let offset = (ftyp.len() + meta.len() + 8) as u32;
+        if offset == data_offset {
+            let mut bytes = ftyp;
+            bytes.extend_from_slice(&meta);
+            bytes.extend_from_slice(&bmff_box(b"mdat", &exif));
+            return bytes;
+        }
+        data_offset = offset;
+    }
+}
+
+pub fn cr3_with_exif(ifd0: &[u8], exif_ifd: &[u8]) -> Vec<u8> {
+    const CANON_UUID: [u8; 16] = [
+        0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a,
+        0x48,
+    ];
+    let mut canon = CANON_UUID.to_vec();
+    canon.extend_from_slice(&bmff_box(b"CMT1", ifd0));
+    canon.extend_from_slice(&bmff_box(b"CMT2", exif_ifd));
+    let uuid = bmff_box(b"uuid", &canon);
+    let moov = bmff_box(b"moov", &uuid);
+    let mut bytes = ftyp_box(b"crx ", &[b"crx ", b"isom"]);
+    bytes.extend_from_slice(&moov);
+    bytes
+}
+
 pub fn pointer_is_within(bytes: &[u8], text: &str) -> bool {
     let start = bytes.as_ptr() as usize;
     let end = start + bytes.len();

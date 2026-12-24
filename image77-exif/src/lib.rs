@@ -1,4 +1,5 @@
-//! EXIF and AI generation metadata parser for JPEG, PNG, WebP, and TIFF.
+//! EXIF and AI generation metadata parser for JPEG, PNG, WebP, TIFF, HEIC, AVIF,
+//! and Canon CR3.
 //!
 //! The crate performs no filesystem or network I/O. Callers provide image
 //! bytes and receive metadata that borrows from those bytes whenever possible.

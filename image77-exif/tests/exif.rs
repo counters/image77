@@ -371,6 +371,149 @@ fn builds_camera_name() {
 }
 
 #[test]
+fn parses_png_raw_profile_exif() {
+    let tiff = sample_tiff(Endian::Little);
+    let exif_profile = raw_profile_text("exif", &tiff);
+    let png = png_with_chunks(&[(b"tEXt", text_chunk("Raw profile type exif", &exif_profile))]);
+    let photo = assert_sample_photo(&png);
+    assert!(matches!(photo.make, Some(Cow::Owned(_))));
+
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend_from_slice(&tiff);
+    let app1_png = png_with_chunks(&[(
+        b"tEXt",
+        text_chunk("Raw profile type APP1", &raw_profile_text("APP1", &app1)),
+    )]);
+    assert_sample_photo(&app1_png);
+}
+
+#[test]
+fn ignores_malformed_png_raw_profiles() {
+    let tiff = sample_tiff(Endian::Little);
+    let mut bad_hex = raw_profile_text("exif", &tiff);
+    bad_hex.push_str("zz");
+    for png in [
+        png_with_chunks(&[(b"tEXt", text_chunk("Raw profile type exif", &bad_hex))]),
+        png_with_chunks(&[(
+            b"tEXt",
+            text_chunk(
+                "Raw profile type exif",
+                "\nexif\n      99999999999999999999\n00",
+            ),
+        )]),
+        png_with_chunks(&[(
+            b"tEXt",
+            text_chunk("Raw profile type xmp", &raw_profile_text("xmp", &tiff)),
+        )]),
+    ] {
+        assert!(image77_exif::parse(&png).is_none());
+    }
+}
+
+#[test]
+fn parses_heic_and_avif_exif_items() {
+    let tiff = sample_tiff(Endian::Big);
+    let heic = heif_with_exif(b"heic", &[b"mif1", b"heic"], &tiff);
+    let photo = assert_sample_photo(&heic);
+    let model = photo.model.as_ref().unwrap();
+    assert!(matches!(model, Cow::Borrowed(_)));
+    assert!(pointer_is_within(&heic, model));
+
+    let compat = heif_with_exif(b"hhhh", &[b"mif1", b"heic"], &tiff);
+    assert_sample_photo(&compat);
+
+    let avif = heif_with_exif(b"avif", &[b"mif1", b"avif"], &tiff);
+    assert_sample_photo(&avif);
+
+    let unknown = heif_with_exif(b"hhhh", &[b"mmmm"], &tiff);
+    assert!(image77_exif::parse(&unknown).is_none());
+}
+
+#[test]
+fn ignores_malformed_bmff_boxes() {
+    let tiff = sample_tiff(Endian::Little);
+    let heic = heif_with_exif(b"heic", &[b"mif1"], &tiff);
+    assert!(image77_exif::parse(&heic[..heic.len() - 20]).is_none());
+
+    let mut huge = ftyp_box(b"heic", &[b"mif1"]);
+    huge.extend_from_slice(&1u32.to_be_bytes());
+    huge.extend_from_slice(b"meta");
+    huge.extend_from_slice(&u64::MAX.to_be_bytes());
+    assert!(image77_exif::parse(&huge).is_none());
+
+    let mut garbage_meta = ftyp_box(b"heic", &[b"mif1"]);
+    garbage_meta.extend_from_slice(&bmff_box(b"meta", &[0, 0, 0, 0, 1, 2, 3]));
+    assert!(image77_exif::parse(&garbage_meta).is_none());
+}
+
+#[test]
+fn parses_cr3_and_merges_cmt_boxes() {
+    let endian = Endian::Little;
+    let mut ifd0 = new_tiff(endian);
+    append_ifd(
+        &mut ifd0,
+        endian,
+        &[
+            (0x010F, TestValue::Ascii("Canon")),
+            (0x0110, TestValue::Ascii("EOS Fixture")),
+            (0x0112, TestValue::Short(1)),
+            (0x0132, TestValue::Ascii("2020:01:02 03:04:05")),
+        ],
+        0,
+    );
+    let mut exif_ifd = new_tiff(endian);
+    append_ifd(
+        &mut exif_ifd,
+        endian,
+        &[
+            (0x829A, TestValue::Rational(1, 100)),
+            (0x829D, TestValue::Rational(28, 10)),
+            (0x8822, TestValue::Short(3)),
+            (0x8827, TestValue::Short(800)),
+            (0x9003, TestValue::Ascii("2024:05:06 07:08:09")),
+            (0x920A, TestValue::Rational(100, 1)),
+            (0xA002, TestValue::Long(6000)),
+            (0xA003, TestValue::Long(4000)),
+            (0xA434, TestValue::Ascii("EF100mm f/2.8L Macro IS USM")),
+        ],
+        0,
+    );
+    let cr3 = cr3_with_exif(&ifd0, &exif_ifd);
+    let photo = parse_photo(&cr3);
+    assert_eq!(photo.make.as_deref(), Some("Canon"));
+    assert_eq!(photo.model.as_deref(), Some("EOS Fixture"));
+    assert_eq!(
+        photo.date_taken.map(|date| date.to_string()).as_deref(),
+        Some("2024-05-06 07:08:09")
+    );
+    assert_eq!(photo.iso, Some(800));
+    assert_eq!(
+        photo.f_number,
+        Some(Aperture(Rational {
+            numerator: 28,
+            denominator: 10,
+        }))
+    );
+    assert_eq!(
+        photo.lens_model.as_deref(),
+        Some("EF100mm f/2.8L Macro IS USM")
+    );
+    assert_eq!(photo.width, Some(6000));
+    assert_eq!(photo.height, Some(4000));
+    assert_eq!(photo.orientation, Some(Orientation::Normal));
+    assert!(matches!(photo.make, Some(Cow::Borrowed(_))));
+    assert!(pointer_is_within(&cr3, photo.make.as_deref().unwrap()));
+
+    let ifd0_only = cr3_with_exif(&ifd0, &[]);
+    let photo = parse_photo(&ifd0_only);
+    assert_eq!(photo.model.as_deref(), Some("EOS Fixture"));
+    assert_eq!(
+        photo.date_taken.map(|date| date.to_string()).as_deref(),
+        Some("2020-01-02 03:04:05")
+    );
+}
+
+#[test]
 fn owned_metadata_outlives_input_buffer() {
     let bytes = jpeg_with_exif(&sample_tiff(Endian::Little));
     let owned = image77_exif::parse(&bytes).unwrap().into_owned();

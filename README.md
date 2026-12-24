@@ -23,7 +23,7 @@ browsing and metadata parsing happen locally: no account or network connection i
 - Open **Settings** from the start screen or the browser toolbar to choose the language
   preference: system default, English, or Russian. The choice is stored locally in an embedded
   database.
-- Reads EXIF metadata from JPEG, PNG, WebP, and TIFF files.
+- Reads EXIF metadata from JPEG, PNG, WebP, TIFF, HEIC, AVIF, and Canon CR3 files.
 - Lists camera RAW files (CR2/CR3, NEF, ARW, DNG, RAF, and others) with a **RAW** placeholder;
   RAW preview is not supported yet.
 - Resizing the window rescales the layout without re-decoding images.

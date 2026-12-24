@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crate::ai::{self, SourceKind};
 use crate::container;
 use crate::exif;
-use crate::metadata::{ExifAiGenData, ExifData};
+use crate::metadata::{ExifAiGenData, ExifData, ExifPhotoData};
 
 /// Parses metadata from complete or leading image bytes.
 ///
@@ -19,14 +19,27 @@ pub fn parse(bytes: &[u8]) -> Option<ExifData<'_>> {
 /// Collects metadata found by container scanners and selects the result.
 #[derive(Default)]
 pub(crate) struct Collector<'a> {
-    exif: Option<&'a [u8]>,
+    photo: Option<ExifPhotoData<'a>>,
     ai: Option<(u8, ExifAiGenData<'a>)>,
 }
 
 impl<'a> Collector<'a> {
     pub(crate) fn add_exif(&mut self, data: &'a [u8]) {
-        if self.exif.is_none() {
-            self.exif = Some(data);
+        if self.photo.is_none() {
+            self.photo = exif::parse(data);
+        }
+    }
+
+    /// Adds EXIF data that was decoded into a temporary owned buffer.
+    pub(crate) fn add_exif_owned(&mut self, data: &[u8]) {
+        if self.photo.is_none() {
+            self.photo = exif::parse(data).map(ExifPhotoData::into_owned);
+        }
+    }
+
+    pub(crate) fn add_photo(&mut self, photo: ExifPhotoData<'a>) {
+        if self.photo.is_none() {
+            self.photo = Some(photo);
         }
     }
 
@@ -48,6 +61,6 @@ impl<'a> Collector<'a> {
         if let Some((_, ai)) = self.ai {
             return Some(ExifData::AiGen(ai));
         }
-        exif::parse(self.exif?).map(ExifData::Photo)
+        self.photo.map(ExifData::Photo)
     }
 }

@@ -36,8 +36,9 @@ The repository is a root-flat Cargo workspace with four packages:
   - `src/parse.rs` — metadata collection and priority selection (AI metadata over photo EXIF).
   - `src/metadata.rs` and `src/metadata/` — `ExifData`, `ExifPhotoData` (`photo.rs`),
     `ExifAiGenData` (`ai_generated.rs`), and typed values with `Display` (`values.rs`).
-  - `src/container.rs` and `src/container/` — JPEG, PNG, WebP, and TIFF scanning, including PNG
-    `eXIf`, `tEXt`, `zTXt`, and `iTXt` chunks.
+  - `src/container.rs` and `src/container/` — JPEG, PNG, WebP, TIFF, and ISO BMFF scanning
+    (`bmff.rs` for HEIC/AVIF `Exif` items and Canon CR3 `CMT1`/`CMT2` boxes); PNG supports
+    `eXIf`, `tEXt`, `zTXt`, `iTXt`, and ImageMagick `Raw profile type exif`/`APP1` chunks.
   - `src/exif.rs` and `src/exif/` — bounds-checked TIFF/EXIF IFD reader and tag mapping.
   - `src/ai.rs` and `src/ai/` — AI metadata parsers (`parameters-json`, A1111 `parameters`,
     ComfyUI graph), JSON scanner, and model-name normalization.

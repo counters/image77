@@ -107,6 +107,72 @@ impl ExifPhotoData<'_> {
     }
 }
 
+impl<'a> ExifPhotoData<'a> {
+    /// Fills fields that are missing in `self` from `fallback`.
+    pub(crate) fn fill_missing(&mut self, fallback: ExifPhotoData<'a>) {
+        if self.make.is_none() {
+            self.make = fallback.make;
+        }
+        if self.model.is_none() {
+            self.model = fallback.model;
+        }
+        if self.lens_model.is_none() {
+            self.lens_model = fallback.lens_model;
+        }
+        if self.date_taken.is_none() {
+            self.date_taken = fallback.date_taken;
+        }
+        if self.exposure_time.is_none() {
+            self.exposure_time = fallback.exposure_time;
+        }
+        if self.f_number.is_none() {
+            self.f_number = fallback.f_number;
+        }
+        if self.iso.is_none() {
+            self.iso = fallback.iso;
+        }
+        if self.focal_length.is_none() {
+            self.focal_length = fallback.focal_length;
+        }
+        if self.focal_length_35mm.is_none() {
+            self.focal_length_35mm = fallback.focal_length_35mm;
+        }
+        if self.exposure_bias.is_none() {
+            self.exposure_bias = fallback.exposure_bias;
+        }
+        if self.flash.is_none() {
+            self.flash = fallback.flash;
+        }
+        if self.white_balance.is_none() {
+            self.white_balance = fallback.white_balance;
+        }
+        if self.metering_mode.is_none() {
+            self.metering_mode = fallback.metering_mode;
+        }
+        if self.exposure_program.is_none() {
+            self.exposure_program = fallback.exposure_program;
+        }
+        if self.software.is_none() {
+            self.software = fallback.software;
+        }
+        if self.artist.is_none() {
+            self.artist = fallback.artist;
+        }
+        if self.copyright.is_none() {
+            self.copyright = fallback.copyright;
+        }
+        if self.orientation.is_none() {
+            self.orientation = fallback.orientation;
+        }
+        if self.width.is_none() {
+            self.width = fallback.width;
+        }
+        if self.height.is_none() {
+            self.height = fallback.height;
+        }
+    }
+}
+
 fn owned_cow(value: Cow<'_, str>) -> Cow<'static, str> {
     Cow::Owned(value.into_owned())
 }
