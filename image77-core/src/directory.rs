@@ -1,6 +1,7 @@
 //! Single-level directory reading, image classification, and metadata formatting.
 
 use std::ffi::OsStr;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -52,22 +53,47 @@ const RAW_EXTENSIONS: &[&str] = &[
 ///
 /// Returns `None` for files that are neither supported images nor RAW files.
 pub fn classify_path(path: &Path) -> Option<FileKind> {
-    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-    if RAW_EXTENSIONS.contains(&extension.as_str()) {
+    let extension = path.extension()?.to_str()?;
+    if RAW_EXTENSIONS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(extension))
+    {
         Some(FileKind::Raw)
-    } else if IMAGE_EXTENSIONS.contains(&extension.as_str()) {
+    } else if IMAGE_EXTENSIONS
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(extension))
+    {
         Some(FileKind::Image)
     } else {
         None
     }
 }
 
-/// Returns the extension label used by RAW placeholders, or an empty string.
-pub fn extension_label(path: &Path) -> String {
-    path.extension()
-        .and_then(OsStr::to_str)
-        .map(str::to_ascii_uppercase)
-        .unwrap_or_default()
+/// Display adapter rendering a path's extension in ASCII uppercase without allocating.
+#[derive(Clone, Copy, Debug)]
+pub struct ExtensionDisplay<'a>(pub &'a Path);
+
+impl ExtensionDisplay<'_> {
+    /// Returns `true` when the path has no UTF-8 extension to display.
+    pub fn is_empty(&self) -> bool {
+        self.0
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_none_or(str::is_empty)
+    }
+}
+
+impl fmt::Display for ExtensionDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(extension) = self.0.extension().and_then(OsStr::to_str) else {
+            return Ok(());
+        };
+        for character in extension.chars() {
+            let mut buffer = [0u8; 4];
+            f.write_str(character.to_ascii_uppercase().encode_utf8(&mut buffer))?;
+        }
+        Ok(())
+    }
 }
 
 /// Reads one level of `path` without descending into subdirectories or following symlinks.
@@ -85,22 +111,25 @@ pub fn read_folder(path: &Path) -> Result<FolderContents, String> {
         if file_type.is_symlink() {
             continue;
         }
-        let entry_path = entry.path();
         if file_type.is_dir() {
-            contents.directories.push(entry_path);
-        } else if file_type.is_file()
-            && let Some(kind) = classify_path(&entry_path)
-        {
-            let metadata = entry.metadata().ok();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            contents.files.push(ImageFile {
-                name,
-                path: entry_path,
-                kind,
-                size: metadata.as_ref().map_or(0, std::fs::Metadata::len),
-                modified: metadata.and_then(|metadata| metadata.modified().ok()),
-            });
+            contents.directories.push(entry.path());
+            continue;
         }
+        if !file_type.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(kind) = classify_path(Path::new(&name)) else {
+            continue;
+        };
+        let metadata = entry.metadata().ok();
+        contents.files.push(ImageFile {
+            name: name.to_string_lossy().into_owned(),
+            path: entry.path(),
+            kind,
+            size: metadata.as_ref().map_or(0, std::fs::Metadata::len),
+            modified: metadata.and_then(|metadata| metadata.modified().ok()),
+        });
     }
     contents
         .directories
@@ -111,41 +140,62 @@ pub fn read_folder(path: &Path) -> Result<FolderContents, String> {
     Ok(contents)
 }
 
+/// Display adapter formatting a byte count like [`format_size`] without an intermediate string.
+#[derive(Clone, Copy, Debug)]
+pub struct SizeDisplay(pub u64);
+
+impl fmt::Display for SizeDisplay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const KB: f64 = 1024.0;
+        const MB: f64 = KB * 1024.0;
+        const GB: f64 = MB * 1024.0;
+        let value = self.0 as f64;
+        if value >= GB {
+            write!(f, "{:.2} GB", value / GB)
+        } else if value >= MB {
+            write!(f, "{:.1} MB", value / MB)
+        } else if value >= KB {
+            write!(f, "{:.1} KB", value / KB)
+        } else {
+            write!(f, "{} B", self.0)
+        }
+    }
+}
+
 /// Formats a byte count as a short human-readable size.
 pub fn format_size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
-    let value = bytes as f64;
-    if value >= GB {
-        format!("{:.2} GB", value / GB)
-    } else if value >= MB {
-        format!("{:.1} MB", value / MB)
-    } else if value >= KB {
-        format!("{:.1} KB", value / KB)
-    } else {
-        format!("{bytes} B")
+    SizeDisplay(bytes).to_string()
+}
+
+/// Display adapter formatting a modification time like [`format_modified`] without an
+/// intermediate string.
+#[derive(Clone, Copy, Debug)]
+pub struct ModifiedDisplay(pub Option<SystemTime>);
+
+impl fmt::Display for ModifiedDisplay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(time) = self.0 else {
+            return f.write_str("Unknown");
+        };
+        let (seconds, _) = match time.duration_since(UNIX_EPOCH) {
+            Ok(duration) => (duration.as_secs() as i64, duration.subsec_nanos()),
+            Err(error) => {
+                let duration: Duration = error.duration();
+                (-(duration.as_secs() as i64), 0)
+            }
+        };
+        let days = seconds.div_euclid(86_400);
+        let time_of_day = seconds.rem_euclid(86_400);
+        let (year, month, day) = civil_from_days(days);
+        let hour = time_of_day / 3600;
+        let minute = (time_of_day % 3600) / 60;
+        write!(f, "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
     }
 }
 
 /// Formats a modification time as UTC `YYYY-MM-DD HH:MM UTC`.
 pub fn format_modified(time: Option<SystemTime>) -> String {
-    let Some(time) = time else {
-        return "Unknown".into();
-    };
-    let (seconds, _) = match time.duration_since(UNIX_EPOCH) {
-        Ok(duration) => (duration.as_secs() as i64, duration.subsec_nanos()),
-        Err(error) => {
-            let duration: Duration = error.duration();
-            (-(duration.as_secs() as i64), 0)
-        }
-    };
-    let days = seconds.div_euclid(86_400);
-    let time_of_day = seconds.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    let hour = time_of_day / 3600;
-    let minute = (time_of_day % 3600) / 60;
-    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} UTC")
+    ModifiedDisplay(time).to_string()
 }
 
 /// Converts days since 1970-01-01 to a proleptic Gregorian calendar date.

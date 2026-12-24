@@ -1,14 +1,20 @@
 //! Fullscreen image viewer with an image pane and a scrollable metadata/EXIF panel.
 
+use std::fmt;
+
 use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, Image, Key, Mods, ScrollSpec, SurfaceFit, col, el, row, text};
+use rune::{
+    Color, Cursor, El, Image, IntoTextStr, Key, Mods, ScrollSpec, SurfaceFit, col, el, row, text,
+    text_static,
+};
 
 use crate::app::{
     ExifState, State, VIEWER_IMAGE_PADDING, VIEWER_PANEL_W, VIEWER_TOOLBAR_H, Viewer, close_viewer,
     next_viewer, previous_viewer, viewer_image_box, viewer_navigation,
 };
-use crate::directory::{FileKind, ImageFile, extension_label, format_modified, format_size};
-use crate::exif::ExifData;
+use image77_core::directory::{
+    ExtensionDisplay, FileKind, ImageFile, ModifiedDisplay, SizeDisplay,
+};
 
 const NAVIGATION_BUTTON_W: f32 = 44.0;
 const NAVIGATION_BUTTON_H: f32 = 36.0;
@@ -23,7 +29,7 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
     let back = el()
         .key("viewer-back")
         .role("button")
-        .label("Back to folder")
+        .label_static("Back to folder")
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
@@ -37,7 +43,7 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(close_viewer)
         .child(
-            text("Back to folder")
+            text_static("Back to folder")
                 .a11y_hidden()
                 .font(type_::TITLE)
                 .color(Color::WHITE),
@@ -54,7 +60,7 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .child(back)
         .child(
-            text(viewer.file.name.clone())
+            text(&viewer.name_shared)
                 .key("viewer-title")
                 .grow(1.0)
                 .min_w(0.0)
@@ -179,7 +185,7 @@ fn navigation_button(
 ) -> El {
     el().key(key)
         .role("button")
-        .label(label)
+        .label_static(label)
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
@@ -193,7 +199,7 @@ fn navigation_button(
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(handler)
         .child(
-            text(symbol)
+            text_static(symbol)
                 .a11y_hidden()
                 .font(type_::TITLE)
                 .color(Color::WHITE),
@@ -230,7 +236,7 @@ fn image_preview(viewer: &Viewer, image: Option<&Image>, t: &tok::Theme) -> El {
                     .radius(tok::radius::MD)
                     .fill(t.control_track)
                     .child(
-                        text("Loading\u{2026}")
+                        text_static("Loading\u{2026}")
                             .font(type_::BODY)
                             .color(t.text_secondary),
                     )
@@ -239,14 +245,18 @@ fn image_preview(viewer: &Viewer, image: Option<&Image>, t: &tok::Theme) -> El {
     }
 }
 
-fn message_box_style(message: &str, t: &tok::Theme) -> El {
+fn message_box_style(message: &'static str, t: &tok::Theme) -> El {
     col()
         .w(240.0)
         .h(140.0)
         .center()
         .radius(tok::radius::MD)
         .fill(t.control_track)
-        .child(text(message).font(type_::BODY).color(t.text_secondary))
+        .child(
+            text_static(message)
+                .font(type_::BODY)
+                .color(t.text_secondary),
+        )
 }
 
 fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {
@@ -257,13 +267,21 @@ fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {
         .gap(6.0)
         .radius(tok::radius::MD)
         .fill(t.control_off)
-        .child(text("RAW").font(type_::TITLE).color(t.text_secondary));
-    let extension = extension_label(&file.path);
+        .child(
+            text_static("RAW")
+                .font(type_::TITLE)
+                .color(t.text_secondary),
+        );
+    let extension = ExtensionDisplay(&file.path);
     if !extension.is_empty() {
-        placeholder = placeholder.child(text(extension).font(type_::BODY).color(t.text_secondary));
+        placeholder = placeholder.child(
+            text(format_args!("{extension}"))
+                .font(type_::BODY)
+                .color(t.text_secondary),
+        );
     }
     placeholder.child(
-        text("Preview is not supported yet")
+        text_static("Preview is not supported yet")
             .font(type_::LABEL)
             .color(t.text_secondary),
     )
@@ -275,29 +293,39 @@ fn metadata_panel(viewer: &Viewer, dimensions: Option<[u32; 2]>, t: &tok::Theme)
         .w_full()
         .padding(16.0)
         .gap(8.0)
-        .child(text("File").font(type_::SECTION).color(t.text))
-        .child(metadata_row("Name", viewer.file.name.clone(), None, t));
+        .child(text_static("File").font(type_::SECTION).color(t.text))
+        .child(metadata_row("Name", &viewer.name_shared, None, t));
     if let Some(parent) = viewer.file.path.parent() {
         content = content.child(metadata_row(
             "Folder",
-            parent.display().to_string(),
+            format_args!("{}", parent.display()),
             None,
             t,
         ));
     }
     content = content
-        .child(metadata_row("Size", format_size(viewer.file.size), None, t))
         .child(metadata_row(
-            "Modified",
-            format_modified(viewer.file.modified),
+            "Size",
+            format_args!("{}", SizeDisplay(viewer.file.size)),
             None,
             t,
         ))
-        .child(metadata_row("Type", type_label(&viewer.file), None, t));
+        .child(metadata_row(
+            "Modified",
+            format_args!("{}", ModifiedDisplay(viewer.file.modified)),
+            None,
+            t,
+        ))
+        .child(metadata_row(
+            "Type",
+            format_args!("{}", TypeDisplay(&viewer.file)),
+            None,
+            t,
+        ));
     if let Some([width, height]) = dimensions {
         content = content.child(metadata_row(
             "Dimensions",
-            format!("{width} \u{00d7} {height} px"),
+            format_args!("{width} \u{00d7} {height} px"),
             Some("viewer-dimensions"),
             t,
         ));
@@ -307,7 +335,7 @@ fn metadata_panel(viewer: &Viewer, dimensions: Option<[u32; 2]>, t: &tok::Theme)
         .mt(8.0)
         .gap(8.0)
         .key("viewer-exif")
-        .child(text("EXIF").font(type_::SECTION).color(t.text));
+        .child(text_static("EXIF").font(type_::SECTION).color(t.text));
     match &viewer.exif {
         ExifState::Loading => {
             exif_section = exif_section.child(metadata_note("Loading EXIF\u{2026}", t));
@@ -315,13 +343,17 @@ fn metadata_panel(viewer: &Viewer, dimensions: Option<[u32; 2]>, t: &tok::Theme)
         ExifState::Failed(_) => {
             exif_section = exif_section.child(metadata_note("EXIF metadata is unavailable", t));
         }
-        ExifState::Ready(data) => {
-            let rows = exif_rows(data);
-            if rows.is_empty() {
+        ExifState::Ready(_) => {
+            if viewer.exif_rows.is_empty() {
                 exif_section = exif_section.child(metadata_note("No EXIF metadata", t));
             } else {
-                for (label, value, key) in rows {
-                    exif_section = exif_section.child(metadata_row(label, value, Some(key), t));
+                for row in &viewer.exif_rows {
+                    exif_section = exif_section.child(metadata_row(
+                        row.label,
+                        row.value.clone(),
+                        Some(row.key),
+                        t,
+                    ));
                 }
             }
         }
@@ -339,29 +371,23 @@ fn metadata_panel(viewer: &Viewer, dimensions: Option<[u32; 2]>, t: &tok::Theme)
         .child(content)
 }
 
-fn type_label(file: &ImageFile) -> String {
-    let extension = extension_label(&file.path);
-    match file.kind {
-        FileKind::Image => {
-            if extension.is_empty() {
-                "Image".into()
-            } else {
-                format!("{extension} image")
-            }
-        }
-        FileKind::Raw => {
-            if extension.is_empty() {
-                "RAW".into()
-            } else {
-                format!("RAW ({extension})")
-            }
+struct TypeDisplay<'a>(&'a ImageFile);
+
+impl fmt::Display for TypeDisplay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let extension = ExtensionDisplay(&self.0.path);
+        match self.0.kind {
+            FileKind::Image if extension.is_empty() => f.write_str("Image"),
+            FileKind::Image => write!(f, "{extension} image"),
+            FileKind::Raw if extension.is_empty() => f.write_str("RAW"),
+            FileKind::Raw => write!(f, "RAW ({extension})"),
         }
     }
 }
 
 fn metadata_row(
     label: &'static str,
-    value: String,
+    value: impl IntoTextStr,
     key: Option<&'static str>,
     t: &tok::Theme,
 ) -> El {
@@ -379,7 +405,7 @@ fn metadata_row(
         .gap(12.0)
         .items_start()
         .child(
-            text(label)
+            text_static(label)
                 .w(96.0)
                 .font(type_::LABEL)
                 .color(t.text_secondary),
@@ -387,65 +413,9 @@ fn metadata_row(
         .child(value_text)
 }
 
-fn metadata_note(message: &str, t: &tok::Theme) -> El {
-    text(message)
+fn metadata_note(message: &'static str, t: &tok::Theme) -> El {
+    text_static(message)
         .font(type_::LABEL)
         .color(t.text_secondary)
         .wrap()
-}
-
-fn exif_rows(data: &ExifData) -> Vec<(&'static str, String, &'static str)> {
-    let mut rows = Vec::new();
-    if let Some(camera) = data.camera_name() {
-        rows.push(("Camera", camera, "exif-camera"));
-    }
-    if let Some(value) = &data.lens_model {
-        rows.push(("Lens", value.clone(), "exif-lens"));
-    }
-    if let Some(value) = &data.date_taken {
-        rows.push(("Date taken", value.clone(), "exif-date"));
-    }
-    if let Some(value) = &data.exposure_time {
-        rows.push(("Exposure", value.clone(), "exif-exposure"));
-    }
-    if let Some(value) = &data.f_number {
-        rows.push(("Aperture", value.clone(), "exif-aperture"));
-    }
-    if let Some(value) = &data.iso {
-        rows.push(("ISO", value.clone(), "exif-iso"));
-    }
-    if let Some(value) = &data.focal_length {
-        rows.push(("Focal length", value.clone(), "exif-focal"));
-    }
-    if let Some(value) = &data.focal_length_35mm {
-        rows.push(("35 mm equivalent", value.clone(), "exif-focal-35"));
-    }
-    if let Some(value) = &data.exposure_bias {
-        rows.push(("Exposure compensation", value.clone(), "exif-bias"));
-    }
-    if let Some(value) = &data.flash {
-        rows.push(("Flash", value.clone(), "exif-flash"));
-    }
-    if let Some(value) = &data.white_balance {
-        rows.push(("White balance", value.clone(), "exif-white-balance"));
-    }
-    if let Some(value) = &data.metering_mode {
-        rows.push(("Metering", value.clone(), "exif-metering"));
-    }
-    if let Some(value) = &data.exposure_program {
-        rows.push(("Exposure program", value.clone(), "exif-program"));
-    }
-    if let Some(value) = &data.orientation {
-        rows.push(("Orientation", value.clone(), "exif-orientation"));
-    }
-    if let Some(value) = &data.software {
-        rows.push(("Software", value.clone(), "exif-software"));
-    }
-    if let Some(value) = &data.artist {
-        rows.push(("Artist", value.clone(), "exif-artist"));
-    }
-    if let Some(value) = &data.copyright {
-        rows.push(("Copyright", value.clone(), "exif-copyright"));
-    }
-    rows
 }

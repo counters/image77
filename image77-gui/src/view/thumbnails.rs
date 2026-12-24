@@ -1,14 +1,15 @@
 //! Right pane: loading/empty/error states and the virtualized thumbnail grid.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use rune::tok::{self, type_};
-use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text};
+use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text, text_static};
 
 use crate::app::{State, open_viewer, select_file};
-use crate::directory::{FileKind, ImageFile, extension_label};
-use crate::tree::{self, LoadState};
 use crate::view::error_color;
+use image77_core::directory::{ExtensionDisplay, FileKind, ImageFile};
+use image77_core::tree::LoadState;
 
 /// Tile width in logical points.
 const CELL_W: f32 = 156.0;
@@ -21,6 +22,7 @@ pub(crate) const THUMB_H: f32 = 128.0;
 
 /// Builds the right-hand pane for the currently selected directory.
 pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
+    let accent = tok::accent(0, dark);
     let mut pane = col()
         .key("thumbnails")
         .grow(1.0)
@@ -32,10 +34,10 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
     let Some(tree) = s.tree() else {
         return pane.child(centered_message("Choose a folder", t));
     };
-    let Some(selected) = tree.selected() else {
+    if tree.selected().is_none() {
         return pane.child(centered_message("Choose a folder", t));
-    };
-    let Some(node) = tree.node(selected) else {
+    }
+    let Some(node) = tree.selected_node() else {
         return pane.child(centered_message("Folder is unavailable", t));
     };
 
@@ -51,6 +53,7 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
                 pane = pane.child(centered_message("No images in this folder", t));
             } else {
                 let count = node.files.len();
+                let theme = *t;
                 pane = pane.child(
                     col()
                         .key("thumb-scroll")
@@ -67,8 +70,11 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
                                 .virtual_grid(
                                     count,
                                     (CELL_W, CELL_H),
-                                    |s: &State, i| Cow::Owned(file_key_at(s, i)),
-                                    move |s: &State, i| thumbnail_cell(s, i, dark, scale),
+                                    |s: &State, i| match s.current_file_key(i) {
+                                        Some(key) => Cow::Borrowed(key),
+                                        None => Cow::Owned(format!("file-{i}")),
+                                    },
+                                    move |s: &State, i| thumbnail_cell(s, i, &theme, accent, scale),
                                 ),
                         ),
                 );
@@ -78,16 +84,9 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
     pane
 }
 
-fn file_key_at(s: &State, i: usize) -> String {
-    s.current_files()
-        .and_then(|files| files.get(i))
-        .map(|file| tree::file_key(&file.path))
-        .unwrap_or_else(|| format!("file-{i}"))
-}
-
-fn centered_message(text_value: &str, t: &tok::Theme) -> El {
+fn centered_message(message: &'static str, t: &tok::Theme) -> El {
     col().w_full().grow(1.0).center().child(
-        text(text_value)
+        text_static(message)
             .font(type_::BODY)
             .color(t.text_secondary)
             .align(rune::Align::Center)
@@ -96,9 +95,9 @@ fn centered_message(text_value: &str, t: &tok::Theme) -> El {
     )
 }
 
-fn centered_error(text_value: &str, dark: bool) -> El {
+fn centered_error(message: &str, dark: bool) -> El {
     col().w_full().grow(1.0).center().child(
-        text(text_value)
+        text(message)
             .key("thumb-error")
             .font(type_::BODY)
             .color(error_color(dark))
@@ -108,11 +107,14 @@ fn centered_error(text_value: &str, dark: bool) -> El {
     )
 }
 
-fn thumbnail_cell(s: &State, i: usize, dark: bool, scale: f32) -> El {
-    let t = tok::theme(dark);
-    let t = &t;
-    let accent = tok::accent(0, dark);
-    let Some(file) = s.current_files().and_then(|files| files.get(i)) else {
+fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scale: f32) -> El {
+    let node = s
+        .current_node()
+        .filter(|node| matches!(node.state, LoadState::Loaded));
+    let Some(node) = node else {
+        return el();
+    };
+    let Some(file) = node.files.get(i) else {
         return el();
     };
     let selected = s.selected_file.as_deref() == Some(file.path.as_path());
@@ -120,15 +122,23 @@ fn thumbnail_cell(s: &State, i: usize, dark: bool, scale: f32) -> El {
         FileKind::Image => "Image",
         FileKind::Raw => "RAW",
     };
+    let Some(shared_path) = node.file_path_at(i).cloned() else {
+        return el();
+    };
+    let Some(key) = node.file_key_at(i).cloned() else {
+        return el();
+    };
+    let Some(name) = node.file_name_at(i).cloned() else {
+        return el();
+    };
     let preview = match file.kind {
         FileKind::Raw => raw_placeholder(file, t),
         FileKind::Image => image_thumbnail(s, file, t, scale),
     };
-    let press_path = file.path.clone();
-    let open_path = file.path.clone();
-    let open_key_path = file.path.clone();
-    let key = tree::file_key(&file.path);
-    let mut cell = col()
+    let press_path = Arc::clone(&shared_path);
+    let open_path = Arc::clone(&shared_path);
+    let open_key_path = shared_path;
+    col()
         .key(key)
         .w(CELL_W)
         .h(CELL_H)
@@ -146,28 +156,24 @@ fn thumbnail_cell(s: &State, i: usize, dark: bool, scale: f32) -> El {
         .focusable(true)
         .press_on_return()
         .focus_selected(selected)
-        .on_press(move |s: &mut State| select_file(s, press_path.clone()))
-        .on_double_press(move |s: &mut State| open_viewer(s, open_path.clone()))
+        .on_press(move |s: &mut State| select_file(s, &press_path))
+        .on_double_press(move |s: &mut State| open_viewer(s, &open_path))
         .on_key(move |s: &mut State, ev, _| match ev.key {
             Key::Enter => {
-                open_viewer(s, open_key_path.clone());
+                open_viewer(s, &open_key_path);
                 true
             }
             _ => false,
         })
         .child(preview)
         .child(
-            text(file.name.clone())
+            text(&name)
                 .w_full()
                 .min_w(0.0)
                 .font(type_::LABEL)
                 .color(if selected { t.text } else { t.text_secondary })
                 .truncate(),
-        );
-    if selected {
-        cell = cell.focus_selected(true);
-    }
-    cell
+        )
 }
 
 fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {
@@ -179,10 +185,18 @@ fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {
         .radius(tok::radius::SM)
         .fill(t.control_off)
         .a11y_hidden()
-        .child(text("RAW").font(type_::TITLE).color(t.text_secondary));
-    let extension = extension_label(&file.path);
+        .child(
+            text_static("RAW")
+                .font(type_::TITLE)
+                .color(t.text_secondary),
+        );
+    let extension = ExtensionDisplay(&file.path);
     if !extension.is_empty() {
-        box_el = box_el.child(text(extension).font(type_::LABEL).color(t.text_secondary));
+        box_el = box_el.child(
+            text(format_args!("{extension}"))
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        );
     }
     box_el
 }
@@ -216,7 +230,7 @@ fn image_thumbnail(s: &State, file: &ImageFile, t: &tok::Theme, _scale: f32) -> 
     }
 }
 
-fn message_box(message: &str, t: &tok::Theme) -> El {
+fn message_box(message: &'static str, t: &tok::Theme) -> El {
     col()
         .w(THUMB_W)
         .h(THUMB_H)
@@ -224,5 +238,9 @@ fn message_box(message: &str, t: &tok::Theme) -> El {
         .radius(tok::radius::SM)
         .fill(t.control_track)
         .a11y_hidden()
-        .child(text(message).font(type_::LABEL).color(t.text_secondary))
+        .child(
+            text_static(message)
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        )
 }

@@ -53,7 +53,7 @@ jobs:
           shared-key: release-${{ matrix.name }}
           cache-on-failure: true
       - name: Build release binary
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }} -p image77-gui
       - name: Package (Unix)
         if: runner.os != 'Windows'
         run: tar -czf "${{ matrix.archive }}" -C "target/${{ matrix.target }}/release" image77

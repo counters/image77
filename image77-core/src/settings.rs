@@ -1,0 +1,139 @@
+//! Application settings and language preference resolution.
+
+/// Preferred application language as stored in settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LanguagePreference {
+    /// Follow the operating system's preferred languages.
+    #[default]
+    System,
+    /// Use English.
+    English,
+    /// Use Russian.
+    Russian,
+}
+
+impl LanguagePreference {
+    /// Returns the canonical code stored in the database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::English => "en",
+            Self::Russian => "ru",
+        }
+    }
+
+    /// Parses a canonical code, returning `None` for unknown values.
+    pub fn parse(code: &str) -> Option<Self> {
+        match code {
+            "system" => Some(Self::System),
+            "en" => Some(Self::English),
+            "ru" => Some(Self::Russian),
+            _ => None,
+        }
+    }
+}
+
+/// Resolved UI language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    /// English UI.
+    English,
+    /// Russian UI.
+    Russian,
+}
+
+/// Resolves the effective language from a preference and BCP 47 system language tags.
+///
+/// For [`LanguagePreference::System`], the first supported language in `system_languages` wins;
+/// unsupported tags are skipped, and English is the fallback.
+pub fn resolve(preference: LanguagePreference, system_languages: &[impl AsRef<str>]) -> Language {
+    match preference {
+        LanguagePreference::English => Language::English,
+        LanguagePreference::Russian => Language::Russian,
+        LanguagePreference::System => system_languages
+            .iter()
+            .find_map(|tag| language_from_tag(tag.as_ref()))
+            .unwrap_or(Language::English),
+    }
+}
+
+fn language_from_tag(tag: &str) -> Option<Language> {
+    let primary = tag.split(['-', '_']).next()?;
+    if primary.eq_ignore_ascii_case("ru") {
+        Some(Language::Russian)
+    } else if primary.eq_ignore_ascii_case("en") {
+        Some(Language::English)
+    } else {
+        None
+    }
+}
+
+/// Persisted application settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Settings {
+    /// Preferred UI language.
+    pub language: LanguagePreference,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preference_defaults_to_system() {
+        assert_eq!(LanguagePreference::default(), LanguagePreference::System);
+        assert_eq!(Settings::default().language, LanguagePreference::System);
+    }
+
+    #[test]
+    fn canonical_codes_round_trip() {
+        for preference in [
+            LanguagePreference::System,
+            LanguagePreference::English,
+            LanguagePreference::Russian,
+        ] {
+            assert_eq!(
+                LanguagePreference::parse(preference.as_str()),
+                Some(preference)
+            );
+        }
+        assert_eq!(LanguagePreference::parse(""), None);
+        assert_eq!(LanguagePreference::parse("de"), None);
+    }
+
+    #[test]
+    fn system_preference_uses_first_supported_language() {
+        assert_eq!(
+            resolve(LanguagePreference::System, &["ru-RU", "en-US"]),
+            Language::Russian
+        );
+        assert_eq!(
+            resolve(LanguagePreference::System, &["de-DE", "en-GB"]),
+            Language::English
+        );
+        assert_eq!(
+            resolve(LanguagePreference::System, &["de-DE", "ru-RU"]),
+            Language::Russian
+        );
+        assert_eq!(
+            resolve(LanguagePreference::System, &[] as &[&str]),
+            Language::English
+        );
+        assert_eq!(
+            resolve(LanguagePreference::System, &["RU-ru"]),
+            Language::Russian
+        );
+    }
+
+    #[test]
+    fn explicit_preference_overrides_system_languages() {
+        assert_eq!(
+            resolve(LanguagePreference::English, &["ru-RU"]),
+            Language::English
+        );
+        assert_eq!(
+            resolve(LanguagePreference::Russian, &["en-US"]),
+            Language::Russian
+        );
+    }
+}

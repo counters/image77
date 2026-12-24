@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use image77::app::{ExifState, State, WINDOW_SIZE, poll};
-use image77::directory::format_size;
-use image77::tree::{LoadState, row_key as tree_row_key};
-use image77::view::view;
+use image77_core::directory::format_size;
+use image77_core::tree::{LoadState, row_key as tree_row_key};
+use image77_gui::app::{ExifState, State, WINDOW_SIZE, poll};
+use image77_gui::view::view;
 use rune::{Env, FileDialogKind, Key, KeyEvent, Mods, Runtime};
 
 const PNG_1X1: &[u8] = &[
@@ -407,11 +407,11 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
     });
     rt.frame(0.0);
 
-    tap(&mut rt, &image77::tree::file_key(&image));
+    tap(&mut rt, &image77_core::tree::file_key(&image));
     rt.frame(0.0);
     assert_eq!(rt.state.selected_file.as_deref(), Some(image.as_path()));
 
-    tap(&mut rt, &image77::tree::file_key(&raw));
+    tap(&mut rt, &image77_core::tree::file_key(&raw));
     rt.frame(0.0);
     assert_eq!(rt.state.selected_file.as_deref(), Some(raw.as_path()));
 }
@@ -648,7 +648,7 @@ fn failed_folder_read_is_shown_without_overwriting_the_selection() {
     wait_until(&mut rt, |state| {
         matches!(
             state.current_state(),
-            Some(image77::tree::LoadState::Failed(_))
+            Some(image77_core::tree::LoadState::Failed(_))
         )
     });
     rt.frame(0.0);
@@ -698,7 +698,7 @@ fn single_click_shows_image_details_in_the_status_bar() {
     open_key_dialog(&mut rt, &folder.path);
     assert_eq!(element_text(&rt, "status-text").as_deref(), Some("2 items"));
 
-    tap(&mut rt, &image77::tree::file_key(&image));
+    tap(&mut rt, &image77_core::tree::file_key(&image));
     rt.frame(0.0);
     let details = element_text(&rt, "status-text").expect("status details must be shown");
     assert!(details.contains("a.png"), "{details}");
@@ -717,7 +717,7 @@ fn single_click_shows_image_details_in_the_status_bar() {
         .expect("status bar must have an accessible status role");
     assert_eq!(status.label.as_deref(), Some(details.as_str()));
 
-    tap(&mut rt, &image77::tree::file_key(&raw));
+    tap(&mut rt, &image77_core::tree::file_key(&raw));
     rt.frame(0.0);
     let details = element_text(&rt, "status-text").expect("RAW details must be shown");
     assert!(details.contains("shot.CR3"), "{details}");
@@ -742,7 +742,7 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     let mut rt = runtime(true);
     open_key_dialog(&mut rt, &folder.path);
 
-    let image_key = image77::tree::file_key(&image);
+    let image_key = image77_core::tree::file_key(&image);
     double_tap(&mut rt, &image_key);
     assert_eq!(
         rt.state.viewer.as_ref().map(|viewer| viewer.path()),
@@ -803,7 +803,7 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     rt.frame(0.0);
     assert!(rt.state.viewer.is_none());
 
-    let raw_key = image77::tree::file_key(&raw);
+    let raw_key = image77_core::tree::file_key(&raw);
     rt.update(|_, tx| tx.focus(raw_key, true));
     rt.frame(0.0);
     rt.key(key_event(Key::Enter));
@@ -854,7 +854,7 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
     let middle = files[1].clone();
     let last = files[2].clone();
 
-    double_tap(&mut rt, &image77::tree::file_key(&middle.path));
+    double_tap(&mut rt, &image77_core::tree::file_key(&middle.path));
     assert_eq!(
         rt.state.viewer.as_ref().map(|viewer| viewer.path()),
         Some(middle.path.as_path())
