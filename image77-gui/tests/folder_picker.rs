@@ -271,7 +271,7 @@ impl Drop for TempFolder {
 fn button_opens_folder_dialog_and_shows_the_chosen_path() {
     let mut rt = runtime(true);
     rt.frame(0.0);
-    assert!(rt.state.selected.is_none());
+    assert!(rt.state.session.browser.selected.is_none());
     assert!(rt.find("selection").is_none());
     assert!(rt.find("change-folder").is_none());
 
@@ -286,8 +286,11 @@ fn button_opens_folder_dialog_and_shows_the_chosen_path() {
         .expect("dialog must accept the chosen path");
     rt.frame(0.0);
 
-    assert_eq!(rt.state.selected.as_deref(), Some(chosen.as_path()));
-    assert!(rt.state.error.is_none());
+    assert_eq!(
+        rt.state.session.browser.selected.as_deref(),
+        Some(chosen.as_path())
+    );
+    assert!(rt.state.session.browser.error.is_none());
     assert!(!rt.state.picking);
     assert!(rt.file_dialog().is_none());
     assert!(rt.find("selected-path").is_some());
@@ -310,8 +313,8 @@ fn cancel_keeps_the_previous_selection() {
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.0);
 
-    assert_eq!(rt.state.selected, Some(chosen));
-    assert!(rt.state.error.is_none());
+    assert_eq!(rt.state.session.browser.selected, Some(chosen));
+    assert!(rt.state.session.browser.error.is_none());
     assert!(!rt.state.picking);
     assert!(rt.file_dialog().is_none());
     assert!(rt.find("change-folder").is_some());
@@ -320,7 +323,7 @@ fn cancel_keeps_the_previous_selection() {
 #[test]
 fn cancel_keeps_the_previous_error() {
     let mut rt = runtime(false);
-    rt.state.error = Some("portal unavailable".into());
+    rt.state.session.browser.error = Some("portal unavailable".into());
     rt.frame(0.0);
     assert!(rt.find("error").is_some());
 
@@ -329,8 +332,11 @@ fn cancel_keeps_the_previous_error() {
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.0);
 
-    assert_eq!(rt.state.error.as_deref(), Some("portal unavailable"));
-    assert!(rt.state.selected.is_none());
+    assert_eq!(
+        rt.state.session.browser.error.as_deref(),
+        Some("portal unavailable")
+    );
+    assert!(rt.state.session.browser.selected.is_none());
     assert!(!rt.state.picking);
     assert!(rt.find("error").is_some());
 }
@@ -419,11 +425,17 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
 
     tap(&mut rt, &image77_core::tree::file_key(&image));
     rt.frame(0.0);
-    assert_eq!(rt.state.selected_file.as_deref(), Some(image.as_path()));
+    assert_eq!(
+        rt.state.session.browser.selected_file.as_deref(),
+        Some(image.as_path())
+    );
 
     tap(&mut rt, &image77_core::tree::file_key(&raw));
     rt.frame(0.0);
-    assert_eq!(rt.state.selected_file.as_deref(), Some(raw.as_path()));
+    assert_eq!(
+        rt.state.session.browser.selected_file.as_deref(),
+        Some(raw.as_path())
+    );
 }
 
 #[test]
@@ -663,8 +675,11 @@ fn failed_folder_read_is_shown_without_overwriting_the_selection() {
     });
     rt.frame(0.0);
 
-    assert_eq!(rt.state.selected.as_deref(), Some(missing.as_path()));
-    assert!(rt.state.error.is_none());
+    assert_eq!(
+        rt.state.session.browser.selected.as_deref(),
+        Some(missing.as_path())
+    );
+    assert!(rt.state.session.browser.error.is_none());
     assert!(rt.find("thumb-error").is_some());
     assert!(rt.find("change-folder").is_some());
 }
@@ -755,7 +770,7 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     let image_key = image77_core::tree::file_key(&image);
     double_tap(&mut rt, &image_key);
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(image.as_path())
     );
     assert!(rt.find("viewer").is_some());
@@ -767,7 +782,7 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
 
     wait_until(&mut rt, |state| {
         matches!(
-            state.viewer.as_ref().map(|viewer| &viewer.exif),
+            state.session.viewer.as_ref().map(|viewer| &viewer.exif),
             Some(ExifState::Ready(_))
         )
     });
@@ -788,7 +803,7 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     wait_for_element(&mut rt, "viewer-image");
 
     tap(&mut rt, "viewer-back");
-    assert!(rt.state.viewer.is_none());
+    assert!(rt.state.session.viewer.is_none());
     assert!(rt.find("status-bar").is_some());
     assert!(rt.find("change-folder").is_some());
 
@@ -797,21 +812,21 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     rt.key(key_event(Key::Enter));
     rt.frame(0.0);
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(image.as_path())
     );
     rt.key(key_event(Key::Backspace));
     rt.frame(0.0);
-    assert!(rt.state.viewer.is_none());
+    assert!(rt.state.session.viewer.is_none());
 
     rt.update(|_, tx| tx.focus(image_key, true));
     rt.frame(0.0);
     rt.key(key_event(Key::Enter));
     rt.frame(0.0);
-    assert!(rt.state.viewer.is_some());
+    assert!(rt.state.session.viewer.is_some());
     rt.key(key_event(Key::Escape));
     rt.frame(0.0);
-    assert!(rt.state.viewer.is_none());
+    assert!(rt.state.session.viewer.is_none());
 
     let raw_key = image77_core::tree::file_key(&raw);
     rt.update(|_, tx| tx.focus(raw_key, true));
@@ -819,12 +834,12 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     rt.key(key_event(Key::Enter));
     rt.frame(0.0);
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(raw.as_path())
     );
     wait_until(&mut rt, |state| {
         matches!(
-            state.viewer.as_ref().map(|viewer| &viewer.exif),
+            state.session.viewer.as_ref().map(|viewer| &viewer.exif),
             Some(ExifState::Ready(_))
         )
     });
@@ -842,7 +857,7 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     );
     rt.key(key_event(Key::Escape));
     rt.frame(0.0);
-    assert!(rt.state.viewer.is_none());
+    assert!(rt.state.session.viewer.is_none());
 }
 
 #[test]
@@ -863,7 +878,7 @@ fn viewer_shows_ai_generation_metadata() {
     double_tap(&mut rt, &image77_core::tree::file_key(&image));
     wait_until(&mut rt, |state| {
         matches!(
-            state.viewer.as_ref().map(|viewer| &viewer.exif),
+            state.session.viewer.as_ref().map(|viewer| &viewer.exif),
             Some(ExifState::Ready(_))
         )
     });
@@ -889,7 +904,7 @@ fn viewer_shows_ai_generation_metadata() {
     assert!(rt.find("exif-camera").is_none());
 
     press_key(&mut rt, Key::Escape);
-    assert!(rt.state.viewer.is_none());
+    assert!(rt.state.session.viewer.is_none());
 }
 
 #[test]
@@ -913,7 +928,7 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
 
     double_tap(&mut rt, &image77_core::tree::file_key(&middle.path));
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(middle.path.as_path())
     );
 
@@ -924,12 +939,12 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
     // Arrow keys work while the buttons are hidden and do not wrap at the edges.
     press_key(&mut rt, Key::Right);
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(last.path.as_path())
     );
     press_key(&mut rt, Key::Right);
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(last.path.as_path())
     );
 
@@ -940,7 +955,7 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
 
     tap(&mut rt, "viewer-previous");
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(middle.path.as_path())
     );
     assert!(rt.find("viewer-previous").is_some());
@@ -948,7 +963,7 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
 
     press_key(&mut rt, Key::Left);
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(first.path.as_path())
     );
     assert!(rt.find("viewer-previous").is_none());
@@ -956,12 +971,12 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
 
     tap(&mut rt, "viewer-next");
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(middle.path.as_path())
     );
     tap(&mut rt, "viewer-next");
     assert_eq!(
-        rt.state.viewer.as_ref().map(|viewer| viewer.path()),
+        rt.state.session.viewer.as_ref().map(|viewer| viewer.path()),
         Some(last.path.as_path())
     );
     assert!(rt.find("viewer-next").is_none());

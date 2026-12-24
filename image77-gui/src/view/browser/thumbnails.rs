@@ -7,7 +7,7 @@ use rune::tok::{self, type_};
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text, text_static};
 
 use crate::app::{State, hover_file, open_viewer, select_file};
-use crate::view::error_color;
+use crate::view::components::error_color;
 use image77_core::directory::{ExtensionDisplay, FileKind, ImageFile, may_animate};
 use image77_core::tree::LoadState;
 
@@ -117,7 +117,7 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
     let Some(file) = node.files.get(i) else {
         return el();
     };
-    let selected = s.selected_file.as_deref() == Some(file.path.as_path());
+    let selected = s.session.browser.selected_file.as_deref() == Some(file.path.as_path());
     let animating = selected || s.hovered_file() == Some(file.path.as_path());
     let kind_label = match file.kind {
         FileKind::Image => "Image",

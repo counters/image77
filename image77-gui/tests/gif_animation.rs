@@ -155,7 +155,10 @@ fn gif_thumbnails_animate_only_when_selected_or_hovered_and_the_viewer_always_an
     // so an unselected image never keeps animating.
     tap(&mut rt, &image77_core::tree::file_key(&first));
     rt.frame(0.0);
-    assert_eq!(rt.state.selected_file.as_deref(), Some(first.as_path()));
+    assert_eq!(
+        rt.state.session.browser.selected_file.as_deref(),
+        Some(first.as_path())
+    );
     wait_until(&mut rt, |state| {
         state.previews.get(&first).is_some_and(|entry| {
             entry.animation_done
@@ -167,7 +170,10 @@ fn gif_thumbnails_animate_only_when_selected_or_hovered_and_the_viewer_always_an
     });
     tap(&mut rt, &image77_core::tree::file_key(&second));
     rt.frame(0.0);
-    assert_eq!(rt.state.selected_file.as_deref(), Some(second.as_path()));
+    assert_eq!(
+        rt.state.session.browser.selected_file.as_deref(),
+        Some(second.as_path())
+    );
     wait_until(&mut rt, |state| {
         state
             .previews
@@ -191,13 +197,16 @@ fn gif_thumbnails_animate_only_when_selected_or_hovered_and_the_viewer_always_an
     press_enter(&mut rt);
     wait_until(&mut rt, |state| {
         state
-            .viewer
+            .viewer_image
             .as_ref()
-            .and_then(|viewer| viewer.image.as_ref())
             .is_some_and(|image| image.is_ready())
     });
-    let viewer = rt.state.viewer.as_ref().expect("viewer must be open");
-    let image = viewer.image.as_ref().expect("viewer must decode the GIF");
+    assert!(rt.state.session.viewer.is_some(), "viewer must be open");
+    let image = rt
+        .state
+        .viewer_image
+        .as_ref()
+        .expect("viewer must decode the GIF");
     assert!(image.is_animated());
     wait_until(&mut rt, |state| {
         state

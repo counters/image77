@@ -44,7 +44,7 @@ fn load_settings(state: &mut State) {
         Ok(database) => {
             match database.load_language() {
                 Ok(language) => {
-                    state.settings.language = language;
+                    state.session.settings.language = language;
                     state.settings_error = None;
                 }
                 Err(error) => {

@@ -16,7 +16,7 @@ pub(crate) fn close_settings(state: &mut State) {
 
 /// Selects a language preference, saving it before updating state.
 pub(crate) fn select_language(state: &mut State, preference: LanguagePreference) {
-    if state.settings.language == preference {
+    if state.session.settings.language == preference {
         return;
     }
     let Some(database) = state.database.as_ref() else {
@@ -25,7 +25,7 @@ pub(crate) fn select_language(state: &mut State, preference: LanguagePreference)
     };
     match database.save_language(preference) {
         Ok(()) => {
-            state.settings.language = preference;
+            state.session.settings.language = preference;
             state.settings_error = None;
         }
         Err(error) => {
@@ -59,7 +59,7 @@ mod tests {
         };
 
         select_language(&mut state, LanguagePreference::Russian);
-        assert_eq!(state.settings.language, LanguagePreference::Russian);
+        assert_eq!(state.session.settings.language, LanguagePreference::Russian);
         assert!(state.settings_error.is_none());
         assert_eq!(
             state.database.as_ref().unwrap().load_language().unwrap(),
@@ -67,7 +67,7 @@ mod tests {
         );
 
         select_language(&mut state, LanguagePreference::System);
-        assert_eq!(state.settings.language, LanguagePreference::System);
+        assert_eq!(state.session.settings.language, LanguagePreference::System);
         assert_eq!(
             state.database.as_ref().unwrap().load_language().unwrap(),
             LanguagePreference::System
@@ -78,16 +78,16 @@ mod tests {
     fn selecting_the_current_preference_does_not_write_to_the_database() {
         let database = Database::open_in_memory().unwrap();
         let mut state = State {
-            settings: Settings {
-                language: LanguagePreference::English,
-            },
             database: Some(database),
             ..State::default()
+        };
+        state.session.settings = Settings {
+            language: LanguagePreference::English,
         };
 
         select_language(&mut state, LanguagePreference::English);
 
-        assert_eq!(state.settings.language, LanguagePreference::English);
+        assert_eq!(state.session.settings.language, LanguagePreference::English);
         assert!(state.settings_error.is_none());
         assert_eq!(
             state.database.as_ref().unwrap().load_language().unwrap(),
@@ -97,16 +97,14 @@ mod tests {
 
     #[test]
     fn database_error_keeps_the_previous_preference() {
-        let mut state = State {
-            settings: Settings {
-                language: LanguagePreference::Russian,
-            },
-            ..State::default()
+        let mut state = State::default();
+        state.session.settings = Settings {
+            language: LanguagePreference::Russian,
         };
 
         select_language(&mut state, LanguagePreference::English);
 
-        assert_eq!(state.settings.language, LanguagePreference::Russian);
+        assert_eq!(state.session.settings.language, LanguagePreference::Russian);
         assert!(state.settings_error.is_some());
     }
 }
