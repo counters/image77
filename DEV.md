@@ -135,7 +135,7 @@ Use synthetic bytes and random placeholder prompts/model names in tests; do not 
 
 ## Rune dependency
 
-The Rune version is pinned in the root workspace `Cargo.toml` and `.rune-pin.json`:
+The Rune version is pinned in `image77-gui/Cargo.toml` and `.rune-pin.json`:
 
 - revision `fe9b5cfd5409a32d66958d3ecad4645197ae2c75` (`dev` branch, 2026-12-23);
 - only the core `rune` crate with the `native-file-dialog` feature;
