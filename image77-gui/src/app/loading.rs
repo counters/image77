@@ -1,6 +1,5 @@
 //! Background folder and EXIF loads and preview retention.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
@@ -10,7 +9,7 @@ use rune::{SurfaceFit, TextStr, Tx};
 
 use crate::view::thumbnails::{THUMB_H, THUMB_W};
 use image77_core::directory::{self, FileKind};
-use image77_core::exif::ExifData;
+use image77_core::exif::{ExifAiGenData, ExifData, ExifPhotoData};
 use image77_core::tree::LoadState;
 
 use super::state::{ExifRow, ExifState, LoadResult, PreviewEntry, State};
@@ -30,8 +29,8 @@ pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
         {
             viewer.exif = match done.result {
                 Ok(data) => {
-                    viewer.exif_rows = exif_rows(&data);
-                    ExifState::Ready(Box::new(data))
+                    viewer.exif_rows = data.as_ref().map(exif_rows).unwrap_or_default();
+                    ExifState::Ready(data.map(Box::new))
                 }
                 Err(error) => ExifState::Failed(error),
             };
@@ -108,107 +107,155 @@ fn refresh_previews(state: &mut State) -> bool {
     changed
 }
 
-/// Converts EXIF metadata into UI-ready strings once, when it arrives.
-fn exif_rows(data: &ExifData) -> Vec<ExifRow> {
+/// Converts metadata into UI-ready strings once, when it arrives.
+fn exif_rows(data: &ExifData<'_>) -> Vec<ExifRow> {
+    match data {
+        ExifData::Photo(photo) => photo_rows(photo),
+        ExifData::AiGen(ai) => ai_rows(ai),
+    }
+}
+
+fn photo_rows(data: &ExifPhotoData<'_>) -> Vec<ExifRow> {
     let mut rows = Vec::new();
-    let camera = data.camera_name();
-    push_exif_row(&mut rows, "Camera", "exif-camera", camera.as_ref());
-    push_exif_row(&mut rows, "Lens", "exif-lens", data.lens_model.as_ref());
-    push_exif_row(
+    push_row(
+        &mut rows,
+        "Camera",
+        "exif-camera",
+        data.camera_name().map(|name| name.into_owned()),
+    );
+    push_row(
+        &mut rows,
+        "Lens",
+        "exif-lens",
+        data.lens_model.as_deref().map(str::to_owned),
+    );
+    push_row(
         &mut rows,
         "Date taken",
         "exif-date",
-        data.date_taken.as_ref(),
+        data.date_taken.map(|value| value.to_string()),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "Exposure",
         "exif-exposure",
-        data.exposure_time.as_ref(),
+        data.exposure_time.map(|value| value.to_string()),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "Aperture",
         "exif-aperture",
-        data.f_number.as_ref(),
+        data.f_number.map(|value| value.to_string()),
     );
-    push_exif_row(&mut rows, "ISO", "exif-iso", data.iso.as_ref());
-    push_exif_row(
+    push_row(
+        &mut rows,
+        "ISO",
+        "exif-iso",
+        data.iso.map(|value| format!("ISO {value}")),
+    );
+    push_row(
         &mut rows,
         "Focal length",
         "exif-focal",
-        data.focal_length.as_ref(),
+        data.focal_length.map(|value| value.to_string()),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "35 mm equivalent",
         "exif-focal-35",
-        data.focal_length_35mm.as_ref(),
+        data.focal_length_35mm.map(|value| format!("{value} mm")),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "Exposure compensation",
         "exif-bias",
-        data.exposure_bias.as_ref(),
+        data.exposure_bias.map(|value| value.to_string()),
     );
-    push_exif_row(&mut rows, "Flash", "exif-flash", data.flash.as_ref());
-    push_exif_row(
+    push_row(
+        &mut rows,
+        "Flash",
+        "exif-flash",
+        data.flash.map(|value| value.to_string()),
+    );
+    push_row(
         &mut rows,
         "White balance",
         "exif-white-balance",
-        data.white_balance.as_ref(),
+        data.white_balance.map(|value| value.to_string()),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "Metering",
         "exif-metering",
-        data.metering_mode.as_ref(),
+        data.metering_mode.map(|value| value.to_string()),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "Exposure program",
         "exif-program",
-        data.exposure_program.as_ref(),
+        data.exposure_program.map(|value| value.to_string()),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "Orientation",
         "exif-orientation",
-        data.orientation.as_ref(),
+        data.orientation.map(|value| value.to_string()),
     );
-    push_exif_row(
+    push_row(
         &mut rows,
         "Software",
         "exif-software",
-        data.software.as_ref(),
+        data.software.as_deref().map(str::to_owned),
     );
-    push_exif_row(&mut rows, "Artist", "exif-artist", data.artist.as_ref());
-    push_exif_row(
+    push_row(
+        &mut rows,
+        "Artist",
+        "exif-artist",
+        data.artist.as_deref().map(str::to_owned),
+    );
+    push_row(
         &mut rows,
         "Copyright",
         "exif-copyright",
-        data.copyright.as_ref(),
+        data.copyright.as_deref().map(str::to_owned),
     );
     rows
 }
 
-/// Borrowed EXIF field wrapper keeping static strings zero-copy and sharing owned strings.
-struct ExifValue<'a>(&'a Cow<'static, str>);
-
-impl ExifValue<'_> {
-    fn into_text(self) -> TextStr {
-        match self.0 {
-            Cow::Borrowed(text) => TextStr::from_static(text),
-            Cow::Owned(text) => TextStr::from_shared(Rc::from(text.as_str())),
-        }
-    }
+fn ai_rows(data: &ExifAiGenData<'_>) -> Vec<ExifRow> {
+    let mut rows = Vec::new();
+    push_row(
+        &mut rows,
+        "Prompt",
+        "exif-prompt",
+        data.prompt.as_deref().map(str::to_owned),
+    );
+    push_row(
+        &mut rows,
+        "Negative prompt",
+        "exif-negative-prompt",
+        data.negative_prompt.as_deref().map(|text| {
+            if text.is_empty() {
+                "\u{2014}".to_owned()
+            } else {
+                text.to_owned()
+            }
+        }),
+    );
+    push_row(
+        &mut rows,
+        "Model",
+        "exif-model",
+        data.model.as_deref().map(str::to_owned),
+    );
+    rows
 }
 
-fn push_exif_row(
+fn push_row(
     rows: &mut Vec<ExifRow>,
     label: &'static str,
     key: &'static str,
-    value: Option<&Cow<'static, str>>,
+    value: Option<String>,
 ) {
     let Some(value) = value else {
         return;
@@ -216,7 +263,7 @@ fn push_exif_row(
     rows.push(ExifRow {
         label,
         key,
-        value: ExifValue(value).into_text(),
+        value: TextStr::from_shared(Rc::from(value.as_str())),
     });
 }
 

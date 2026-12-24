@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use rune::{Image, ImageCache, TextStr, Waker};
 
 use image77_core::directory::{self, ImageFile};
-use image77_core::exif::ExifData;
+use image77_core::exif::ExifData as MetadataData;
 use image77_core::settings::Settings;
 use image77_core::tree::{LoadState, Node, Tree};
 use image77_storage::Database;
@@ -39,7 +39,7 @@ pub(super) struct LoadResult {
 pub(super) struct ExifResult {
     pub(super) path: Arc<Path>,
     pub(super) request_id: u64,
-    pub(super) result: Result<ExifData, String>,
+    pub(super) result: Result<Option<MetadataData<'static>>, String>,
 }
 
 /// Retained thumbnail preview for one image file.
@@ -63,8 +63,8 @@ pub(crate) struct ExifRow {
 pub enum ExifState {
     /// Metadata is being read in the background.
     Loading,
-    /// Metadata was read; an empty value means the file has no EXIF fields.
-    Ready(Box<ExifData>),
+    /// Metadata was read; `None` means the file has no recognized metadata.
+    Ready(Option<Box<MetadataData<'static>>>),
     /// Reading metadata failed.
     Failed(String),
 }

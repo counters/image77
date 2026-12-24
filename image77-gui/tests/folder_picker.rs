@@ -154,6 +154,16 @@ fn png_with_exif(tiff: &[u8]) -> Vec<u8> {
     png
 }
 
+fn png_with_text(keyword: &str, text: &str) -> Vec<u8> {
+    let mut data = keyword.as_bytes().to_vec();
+    data.push(0);
+    data.extend_from_slice(text.as_bytes());
+    let mut png = Vec::from(&PNG_1X1[..33]);
+    png.extend_from_slice(&png_chunk(b"tEXt", &data));
+    png.extend_from_slice(&PNG_1X1[33..]);
+    png
+}
+
 enum ExifValue {
     Short(u16),
     Long(u32),
@@ -828,10 +838,57 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     assert!(
         rt.elements()
             .into_iter()
-            .any(|element| element.text.as_deref() == Some("No EXIF metadata"))
+            .any(|element| element.text.as_deref() == Some("No metadata"))
     );
     rt.key(key_event(Key::Escape));
     rt.frame(0.0);
+    assert!(rt.state.viewer.is_none());
+}
+
+#[test]
+fn viewer_shows_ai_generation_metadata() {
+    let folder = TempFolder::new("viewer-ai");
+    let image = folder.path.join("ai.png");
+    std::fs::write(
+        &image,
+        png_with_text(
+            "parameters",
+            "a porcelain whale in a meadow\nNegative prompt: \nSteps: 20, Model: dir/sample_ui_model.safetensors",
+        ),
+    )
+    .unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    double_tap(&mut rt, &image77_core::tree::file_key(&image));
+    wait_until(&mut rt, |state| {
+        matches!(
+            state.viewer.as_ref().map(|viewer| &viewer.exif),
+            Some(ExifState::Ready(_))
+        )
+    });
+    rt.frame(0.0);
+
+    assert!(
+        rt.elements()
+            .into_iter()
+            .any(|element| element.text.as_deref() == Some("Metadata"))
+    );
+    assert_eq!(
+        element_text(&rt, "exif-prompt").as_deref(),
+        Some("a porcelain whale in a meadow")
+    );
+    assert_eq!(
+        element_text(&rt, "exif-negative-prompt").as_deref(),
+        Some("\u{2014}")
+    );
+    assert_eq!(
+        element_text(&rt, "exif-model").as_deref(),
+        Some("sample_ui_model")
+    );
+    assert!(rt.find("exif-camera").is_none());
+
+    press_key(&mut rt, Key::Escape);
     assert!(rt.state.viewer.is_none());
 }
 

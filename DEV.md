@@ -27,12 +27,28 @@ explicitly, use `cargo run -p image77-gui --bin image77`.
 
 ## Project layout
 
-The repository is a root-flat Cargo workspace with three packages:
+The repository is a root-flat Cargo workspace with four packages:
 
+- `image77-exif` — pure byte-slice metadata parser with no filesystem I/O (std plus
+  `miniz_oxide` for zlib):
+  - `src/lib.rs` — thin public facade exporting `parse(&[u8]) -> Option<ExifData<'_>>` and
+    targeted re-exports.
+  - `src/parse.rs` — metadata collection and priority selection (AI metadata over photo EXIF).
+  - `src/metadata.rs` and `src/metadata/` — `ExifData`, `ExifPhotoData` (`photo.rs`),
+    `ExifAiGenData` (`ai_generated.rs`), and typed values with `Display` (`values.rs`).
+  - `src/container.rs` and `src/container/` — JPEG, PNG, WebP, TIFF, and ISO BMFF scanning
+    (`bmff.rs` for HEIC/AVIF `Exif` items and Canon CR3 `CMT1`/`CMT2` boxes); PNG supports
+    `eXIf`, `tEXt`, `zTXt`, `iTXt`, and ImageMagick `Raw profile type exif`/`APP1` chunks.
+  - `src/exif.rs` and `src/exif/` — bounds-checked TIFF/EXIF IFD reader and tag mapping.
+  - `src/ai.rs` and `src/ai/` — AI metadata parsers (`parameters-json`, A1111 `parameters`,
+    ComfyUI graph), JSON scanner, and model-name normalization.
+  - `tests/exif.rs`, `tests/ai.rs`, `tests/common/mod.rs` — integration tests over synthetic
+    byte buffers; tests must not depend on files in `tmp/`.
 - `image77-core` — std-only domain types and logic shared by frontends and storage:
   - `src/directory.rs` — one-level folder reading, file classification, and formatting helpers.
   - `src/tree.rs` — directory tree model with load states and stale-result filtering.
-  - `src/exif.rs` — minimal EXIF parser for JPEG, PNG, WebP, and TIFF.
+  - `src/exif.rs` — file-backed metadata loading (`read`, first 8 MiB) on top of
+    `image77-exif`; re-exports its metadata types.
   - `src/settings.rs` — `LanguagePreference`, `Language`, effective-language resolution, and
     `Settings`.
 - `image77-storage` — embedded persistence, depending only on `image77-core` and Stoolap:
@@ -54,6 +70,45 @@ The repository is a root-flat Cargo workspace with three packages:
 A future `image77-server` package will depend on `image77-core` and `image77-storage` without
 depending on Rune or the GUI crate.
 
+## Testing a single crate
+
+Run one package's tests without building the GUI:
+
+```sh
+cargo test -p image77-exif --locked --all-targets
+cargo test -p image77-exif --test ai parses_a1111_parameters_text --locked
+```
+
+Each crate keeps integration tests in `tests/` and builds its inputs in memory. For
+`image77-exif`, shared builders live in `tests/common/mod.rs`; a typical test:
+
+```rust
+// image77-exif/tests/ai.rs
+mod common;
+
+use image77_exif::{ExifData, parse};
+
+#[test]
+fn parses_a1111_parameters_text() {
+    let parameters = "amber fox on a tin roof\n\
+Negative prompt: jagged edges, faded ink\n\
+Steps: 20, Model: fixture_model.safetensors";
+    let png = common::png_with_chunks(&[(
+        b"tEXt",
+        common::text_chunk("parameters", parameters),
+    )]);
+
+    let Some(ExifData::AiGen(ai)) = parse(&png) else {
+        panic!("expected AI metadata");
+    };
+    assert_eq!(ai.prompt.as_deref(), Some("amber fox on a tin roof"));
+    assert_eq!(ai.negative_prompt.as_deref(), Some("jagged edges, faded ink"));
+    assert_eq!(ai.model.as_deref(), Some("fixture_model"));
+}
+```
+
+Use synthetic bytes and random placeholder prompts/model names in tests; do not depend on `tmp/`.
+
 ## Releases and install script
 
 - `release.yml` builds the current platform archives and calls the reusable
@@ -73,51 +128,40 @@ depending on Rune or the GUI crate.
 
 The Rune version is pinned in the root workspace `Cargo.toml` and `.rune-pin.json`:
 
-- revision `8e8f9d427fcb6773800aa33d78c2b2c0b476b7f9` (`dev` branch, 2026-12-22);
+- revision `fe9b5cfd5409a32d66958d3ecad4645197ae2c75` (`dev` branch, 2026-12-23);
 - only the core `rune` crate with the `native-file-dialog` feature;
 - no `[patch.crates-io]` is needed: Rune has no patches at this revision.
 
 `Cargo.lock` is kept in the repository.
 
-## Headless snapshot of a folder state
+## Headless and inspect-socket control
 
-Debug builds include Rune's headless CLI (`--snap`, `--tree`, `--script`). A scripted folder open,
-with the script answering the headless folder dialog:
+Debug builds include Rune's headless CLI (`--snap`, `--tree`, `--script`); a script can answer the
+folder dialog:
 
 ```sh
-# /tmp/image77/image77.json
+# /tmp/image77/open-folder.json
 [
   { "t": 0.05, "type": "tap", "key": "open-folder" },
-  { "t": 0.20, "type": "file-dialog", "path": "/home/aleksey/image77" }
+  { "t": 0.20, "type": "file-dialog", "path": "~/photos/samples" }
 ]
 
-cargo run -- --script /tmp/image77/boginya.json --snap target/state.png --theme dark --at 1.5
-cargo run -- --script /tmp/image77/boginya.json --tree target/tree.json --tree-at 1.5
+cargo run -- --script /tmp/image77/open-folder.json --snap target/state.png --theme dark --at 1.5
 ```
 
-Caveat: headless frames run faster than wall clock, so background decode threads usually do not
-finish before the capture, and the snapshot shows pending "Loading…" tiles. `--until-idle SECS`
-stops after continuous idle with no remaining events or scheduled wakes, but in-flight decodes are
-not counted as scheduled wakes, so it can still stop with pending tiles. Headless capture is
-deterministic only when the view attaches `pixels_fit` to the element, because the headless driver
-waits for drawn images before advancing the scene; the pending-tile branch does not attach pixels.
-
-## Live run with the inspect socket
-
-For a screenshot after background decodes complete, run the real window and drive it through the
-inspect socket (only when the user explicitly asks for UI interaction):
+For the real window (real-time decodes, UI interaction — only when the user explicitly asks),
+drive it through the inspect socket:
 
 ```sh
-cargo run -- --inspect-socket /tmp/image77/image77.sock   # in the background
+cargo run -- --inspect-socket /tmp/image77/app.sock &   # in the background
 
-rune inspect --socket /tmp/image77/image77.sock windows   # window key, current revision
-rune inspect --socket /tmp/image77/image77.sock --compact call tree '{"window":"main"}'
-rune inspect --socket /tmp/image77/image77.sock action --revision <N> --key open-folder click
-rune inspect --socket /tmp/image77/image77.sock input '[{"t":0,"type":"file-dialog","path":"…"}]'
-# re-run `call tree` until no "Loading…" text remains (decodes finish in real time), then:
-rune inspect --socket /tmp/image77/image77.sock snap target/live.png
+rune inspect --socket /tmp/image77/app.sock --compact call tree '{"window":"main"}'   # revision N
+rune inspect --socket /tmp/image77/app.sock action --revision N --key open-folder click
+rune inspect --socket /tmp/image77/app.sock input '[{"t":0,"type":"file-dialog","path":"~/photos/samples"}]'
+rune inspect --socket /tmp/image77/app.sock snap target/live.png
 ```
 
-Notes: the installed `rune` CLI may warn about a pin mismatch (`client rev … differs from server
-rev 8e8f9d4…`); protocol v2 is still compatible. `snap` captures off the UI thread; show the result
-to the user from a workspace path (e.g. `target/`, which is git-ignored).
+Headless frames run faster than wall clock, so snapshots may show pending "Loading…" tiles; on a
+live window re-run `call tree` until no "Loading…" text remains before `snap`. Full command
+reference and caveats (scroll direction, `FileDialog` replay limits, pin-mismatch warnings):
+`.agents/skills/build-rune-apps/references/verification.md`.
