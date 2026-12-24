@@ -256,6 +256,11 @@ impl State {
         self.file_with_index(path).map(|(_, file)| file)
     }
 
+    /// Returns the grid thumbnail under the pointer, when any.
+    pub fn hovered_file(&self) -> Option<&Path> {
+        self.hovered_file.as_deref()
+    }
+
     /// Returns the retained preview for the selected image, when ready or decoding.
     pub fn selected_image(&self) -> Option<&Image> {
         let selected = self.selected_file.as_deref()?;

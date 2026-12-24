@@ -1,7 +1,7 @@
 //! Background folder and EXIF loads and preview retention.
 
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -62,6 +62,7 @@ pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
 /// Retains thumbnail previews for the image files of the current folder
 /// and reports when any preview becomes ready or fails.
 fn refresh_previews(state: &mut State) -> bool {
+    let grid_visible = state.viewer.is_none();
     let State {
         tree,
         previews,
@@ -110,9 +111,27 @@ fn refresh_previews(state: &mut State) -> bool {
         *hovered_file = None;
         changed = true;
     }
-    ensure_animation(previews, cache, selected_file.as_deref());
-    ensure_animation(previews, cache, hovered_file.as_deref());
-    for entry in previews.values_mut() {
+    // Only the selected and hovered tiles of the visible grid may animate; every other
+    // animated handle is released so its playback and decoded frames stop.
+    let selected_path = if grid_visible {
+        selected_file.as_deref()
+    } else {
+        None
+    };
+    let hovered_path = if grid_visible {
+        hovered_file.as_deref()
+    } else {
+        None
+    };
+    for (path, entry) in previews.iter_mut() {
+        let active = selected_path == Some(path.as_path()) || hovered_path == Some(path.as_path());
+        if active {
+            ensure_animation(entry, cache, path);
+        } else if entry.animation.is_some() {
+            entry.animation = None;
+            entry.animation_done = false;
+            changed = true;
+        }
         if !entry.done && (entry.image.is_ready() || entry.image.error().is_some()) {
             entry.done = true;
             changed = true;
@@ -128,23 +147,10 @@ fn refresh_previews(state: &mut State) -> bool {
     changed
 }
 
-/// Starts an animated preview decode for `path` when its thumbnail is selected or hovered,
-/// the format can animate, and no animated handle exists yet.
-fn ensure_animation(
-    previews: &mut HashMap<PathBuf, PreviewEntry>,
-    cache: &ImageCache,
-    path: Option<&Path>,
-) {
-    let Some(path) = path else {
-        return;
-    };
-    if !may_animate(path) {
-        return;
-    }
-    let Some(entry) = previews.get_mut(path) else {
-        return;
-    };
-    if entry.animation.is_some() || entry.image.error().is_some() {
+/// Starts an animated preview decode for an active thumbnail when its format can animate and
+/// no animated handle exists yet.
+fn ensure_animation(entry: &mut PreviewEntry, cache: &ImageCache, path: &Path) {
+    if entry.animation.is_some() || entry.image.error().is_some() || !may_animate(path) {
         return;
     }
     entry.animation = Some(cache.file_resized_with_limits(

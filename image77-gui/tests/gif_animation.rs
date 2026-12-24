@@ -142,44 +142,48 @@ fn gif_thumbnails_animate_only_when_selected_or_hovered_and_the_viewer_always_an
             .is_some_and(|entry| entry.animation.is_none())
     );
 
-    // Leaving the tile clears the hover: dropping the handle does not recreate it.
+    // Leaving the tile clears the hover and releases the animated handle, stopping playback.
     hover_element(&mut rt, "status-bar");
-    let entry = rt.state.previews.get_mut(&first).unwrap();
-    entry.animation = None;
-    entry.animation_done = false;
-    rt.frame(0.0);
-    rt.frame(0.0);
-    assert!(rt.state.previews[&first].animation.is_none());
+    wait_until(&mut rt, |state| {
+        state
+            .previews
+            .get(&first)
+            .is_some_and(|entry| entry.animation.is_none() && !entry.animation_done)
+    });
 
-    // Selecting a tile keeps its animation alive even when the pointer leaves.
+    // Selecting a tile starts its animation; selecting another tile releases the previous one,
+    // so an unselected image never keeps animating.
+    tap(&mut rt, &image77_core::tree::file_key(&first));
+    rt.frame(0.0);
+    assert_eq!(rt.state.selected_file.as_deref(), Some(first.as_path()));
+    wait_until(&mut rt, |state| {
+        state.previews.get(&first).is_some_and(|entry| {
+            entry.animation_done
+                && entry
+                    .animation
+                    .as_ref()
+                    .is_some_and(|animation| animation.is_animated())
+        })
+    });
     tap(&mut rt, &image77_core::tree::file_key(&second));
     rt.frame(0.0);
     assert_eq!(rt.state.selected_file.as_deref(), Some(second.as_path()));
     wait_until(&mut rt, |state| {
-        state.previews.get(&second).is_some_and(|entry| {
-            entry.animation_done
-                && entry
-                    .animation
-                    .as_ref()
-                    .is_some_and(|animation| animation.is_animated())
-        })
+        state
+            .previews
+            .get(&first)
+            .is_some_and(|entry| entry.animation.is_none() && !entry.animation_done)
+            && state.previews.get(&second).is_some_and(|entry| {
+                entry.animation_done
+                    && entry
+                        .animation
+                        .as_ref()
+                        .is_some_and(|animation| animation.is_animated())
+            })
     });
-    hover_element(&mut rt, "status-bar");
-    let entry = rt.state.previews.get_mut(&second).unwrap();
-    entry.animation = None;
-    entry.animation_done = false;
-    wait_until(&mut rt, |state| {
-        state.previews.get(&second).is_some_and(|entry| {
-            entry.animation_done
-                && entry
-                    .animation
-                    .as_ref()
-                    .is_some_and(|animation| animation.is_animated())
-        })
-    });
-    assert!(rt.state.previews[&first].animation.is_none());
 
-    // The fullscreen viewer always decodes the selected GIF with animation enabled.
+    // The fullscreen viewer always decodes the selected GIF with animation enabled, and the
+    // hidden grid releases its animated thumbnail handles while the viewer is open.
     rt.update(|_, tx| {
         tx.focus(image77_core::tree::file_key(&second), true);
     });
@@ -195,4 +199,10 @@ fn gif_thumbnails_animate_only_when_selected_or_hovered_and_the_viewer_always_an
     let viewer = rt.state.viewer.as_ref().expect("viewer must be open");
     let image = viewer.image.as_ref().expect("viewer must decode the GIF");
     assert!(image.is_animated());
+    wait_until(&mut rt, |state| {
+        state
+            .previews
+            .values()
+            .all(|entry| entry.animation.is_none() && !entry.animation_done)
+    });
 }

@@ -118,6 +118,7 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
         return el();
     };
     let selected = s.selected_file.as_deref() == Some(file.path.as_path());
+    let animating = selected || s.hovered_file() == Some(file.path.as_path());
     let kind_label = match file.kind {
         FileKind::Image => "Image",
         FileKind::Raw => "RAW",
@@ -133,7 +134,7 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
     };
     let preview = match file.kind {
         FileKind::Raw => raw_placeholder(file, t),
-        FileKind::Image => image_thumbnail(s, file, t, scale),
+        FileKind::Image => image_thumbnail(s, file, t, scale, animating),
     };
     let hover_path = may_animate(&file.path).then(|| Arc::clone(&shared_path));
     let press_path = Arc::clone(&shared_path);
@@ -205,19 +206,25 @@ fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {
     box_el
 }
 
-fn image_thumbnail(s: &State, file: &ImageFile, t: &tok::Theme, _scale: f32) -> El {
+fn image_thumbnail(
+    s: &State,
+    file: &ImageFile,
+    t: &tok::Theme,
+    _scale: f32,
+    animating: bool,
+) -> El {
     let Some(entry) = s.preview_entry(&file.path) else {
         return message_box("Loading\u{2026}", t);
     };
     if !entry.done {
         return message_box("Loading\u{2026}", t);
     }
-    // The animated handle takes over once it is ready; until then, and for still images,
+    // The animated handle takes over only while the tile is selected or hovered; otherwise
     // the static first-frame preview stays on screen.
     let image = entry
         .animation
         .as_ref()
-        .filter(|animation| animation.is_ready())
+        .filter(|animation| animating && animation.is_ready())
         .unwrap_or(&entry.image);
     if image.is_ready() {
         el().w(THUMB_W)
