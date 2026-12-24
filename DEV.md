@@ -27,12 +27,27 @@ explicitly, use `cargo run -p image77-gui --bin image77`.
 
 ## Project layout
 
-The repository is a root-flat Cargo workspace with three packages:
+The repository is a root-flat Cargo workspace with four packages:
 
+- `image77-exif` — pure byte-slice metadata parser with no filesystem I/O (std plus
+  `miniz_oxide` for zlib):
+  - `src/lib.rs` — thin public facade exporting `parse(&[u8]) -> Option<ExifData<'_>>` and
+    targeted re-exports.
+  - `src/parse.rs` — metadata collection and priority selection (AI metadata over photo EXIF).
+  - `src/metadata.rs` and `src/metadata/` — `ExifData`, `ExifPhotoData` (`photo.rs`),
+    `ExifAiGenData` (`ai_generated.rs`), and typed values with `Display` (`values.rs`).
+  - `src/container.rs` and `src/container/` — JPEG, PNG, WebP, and TIFF scanning, including PNG
+    `eXIf`, `tEXt`, `zTXt`, and `iTXt` chunks.
+  - `src/exif.rs` and `src/exif/` — bounds-checked TIFF/EXIF IFD reader and tag mapping.
+  - `src/ai.rs` and `src/ai/` — AI metadata parsers (`parameters-json`, A1111 `parameters`,
+    ComfyUI graph), JSON scanner, and model-name normalization.
+  - `tests/exif.rs`, `tests/ai.rs`, `tests/common/mod.rs` — integration tests over synthetic
+    byte buffers; tests must not depend on files in `tmp/`.
 - `image77-core` — std-only domain types and logic shared by frontends and storage:
   - `src/directory.rs` — one-level folder reading, file classification, and formatting helpers.
   - `src/tree.rs` — directory tree model with load states and stale-result filtering.
-  - `src/exif.rs` — minimal EXIF parser for JPEG, PNG, WebP, and TIFF.
+  - `src/exif.rs` — file-backed metadata loading (`read`, first 8 MiB) on top of
+    `image77-exif`; re-exports its metadata types.
   - `src/settings.rs` — `LanguagePreference`, `Language`, effective-language resolution, and
     `Settings`.
 - `image77-storage` — embedded persistence, depending only on `image77-core` and Stoolap:
@@ -53,6 +68,45 @@ The repository is a root-flat Cargo workspace with three packages:
 
 A future `image77-server` package will depend on `image77-core` and `image77-storage` without
 depending on Rune or the GUI crate.
+
+## Testing a single crate
+
+Run one package's tests without building the GUI:
+
+```sh
+cargo test -p image77-exif --locked --all-targets
+cargo test -p image77-exif --test ai parses_a1111_parameters_text --locked
+```
+
+Each crate keeps integration tests in `tests/` and builds its inputs in memory. For
+`image77-exif`, shared builders live in `tests/common/mod.rs`; a typical test:
+
+```rust
+// image77-exif/tests/ai.rs
+mod common;
+
+use image77_exif::{ExifData, parse};
+
+#[test]
+fn parses_a1111_parameters_text() {
+    let parameters = "amber fox on a tin roof\n\
+Negative prompt: jagged edges, faded ink\n\
+Steps: 20, Model: fixture_model.safetensors";
+    let png = common::png_with_chunks(&[(
+        b"tEXt",
+        common::text_chunk("parameters", parameters),
+    )]);
+
+    let Some(ExifData::AiGen(ai)) = parse(&png) else {
+        panic!("expected AI metadata");
+    };
+    assert_eq!(ai.prompt.as_deref(), Some("amber fox on a tin roof"));
+    assert_eq!(ai.negative_prompt.as_deref(), Some("jagged edges, faded ink"));
+    assert_eq!(ai.model.as_deref(), Some("fixture_model"));
+}
+```
+
+Use synthetic bytes and random placeholder prompts/model names in tests; do not depend on `tmp/`.
 
 ## Releases and install script
 
