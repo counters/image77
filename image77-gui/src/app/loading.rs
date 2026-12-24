@@ -1,18 +1,18 @@
 //! Background folder and EXIF loads and preview retention.
 
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{SurfaceFit, TextStr, Tx};
+use rune::{ImageCache, SurfaceFit, TextStr, Tx};
 
 use crate::view::thumbnails::{THUMB_H, THUMB_W};
-use image77_core::directory::{self, FileKind};
+use image77_core::directory::{self, FileKind, may_animate};
 use image77_core::exif::{ExifAiGenData, ExifData, ExifPhotoData};
 use image77_core::tree::LoadState;
 
-use super::state::{ExifRow, ExifState, LoadResult, PreviewEntry, State};
+use super::state::{ExifRow, ExifState, LoadResult, PreviewEntry, State, animation_limits};
 
 /// Applies completed background folder reads before the frame is committed.
 pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
@@ -67,6 +67,8 @@ fn refresh_previews(state: &mut State) -> bool {
         previews,
         previews_synced,
         cache,
+        selected_file,
+        hovered_file,
         ..
     } = state;
     let node = tree
@@ -74,8 +76,9 @@ fn refresh_previews(state: &mut State) -> bool {
         .and_then(|tree| tree.selected_node())
         .filter(|node| matches!(node.state, LoadState::Loaded));
     let Some(node) = node else {
-        let cleared = !previews.is_empty();
+        let cleared = !previews.is_empty() || hovered_file.is_some();
         previews.clear();
+        *hovered_file = None;
         *previews_synced = None;
         return cleared;
     };
@@ -93,18 +96,64 @@ fn refresh_previews(state: &mut State) -> bool {
                 continue;
             }
             let image = cache.file_resized(&file.path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
-            previews.insert(file.path.clone(), PreviewEntry { image, done: false });
+            previews.insert(
+                file.path.clone(),
+                PreviewEntry {
+                    image,
+                    done: false,
+                    animation: None,
+                    animation_done: false,
+                },
+            );
         }
         *previews_synced = Some(Arc::clone(node.shared_path()));
+        *hovered_file = None;
         changed = true;
     }
+    ensure_animation(previews, cache, selected_file.as_deref());
+    ensure_animation(previews, cache, hovered_file.as_deref());
     for entry in previews.values_mut() {
         if !entry.done && (entry.image.is_ready() || entry.image.error().is_some()) {
             entry.done = true;
             changed = true;
         }
+        if !entry.animation_done
+            && let Some(animation) = entry.animation.as_ref()
+            && (animation.is_ready() || animation.error().is_some())
+        {
+            entry.animation_done = true;
+            changed = true;
+        }
     }
     changed
+}
+
+/// Starts an animated preview decode for `path` when its thumbnail is selected or hovered,
+/// the format can animate, and no animated handle exists yet.
+fn ensure_animation(
+    previews: &mut HashMap<PathBuf, PreviewEntry>,
+    cache: &ImageCache,
+    path: Option<&Path>,
+) {
+    let Some(path) = path else {
+        return;
+    };
+    if !may_animate(path) {
+        return;
+    }
+    let Some(entry) = previews.get_mut(path) else {
+        return;
+    };
+    if entry.animation.is_some() || entry.image.error().is_some() {
+        return;
+    }
+    entry.animation = Some(cache.file_resized_with_limits(
+        path,
+        [THUMB_W, THUMB_H],
+        1.0,
+        SurfaceFit::Fit,
+        animation_limits(),
+    ));
 }
 
 /// Converts metadata into UI-ready strings once, when it arrives.

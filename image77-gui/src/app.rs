@@ -9,7 +9,8 @@ mod state;
 mod tree_actions;
 
 pub(crate) use image_actions::{
-    close_viewer, next_viewer, open_viewer, previous_viewer, select_file, viewer_navigation,
+    close_viewer, hover_file, next_viewer, open_viewer, previous_viewer, select_file,
+    viewer_navigation,
 };
 pub use loading::poll;
 pub(crate) use picker::request_folder;

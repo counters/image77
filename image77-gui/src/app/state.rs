@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use rune::{Image, ImageCache, TextStr, Waker};
+use rune::{Image, ImageCache, ImageLimits, TextStr, Waker};
 
 use image77_core::directory::{self, ImageFile};
 use image77_core::exif::ExifData as MetadataData;
@@ -30,6 +30,15 @@ pub(crate) fn viewer_image_box(window_size: (f32, f32)) -> [f32; 2] {
     ]
 }
 
+/// Decoded animation frames up to this size stay in memory; larger animations stream frames
+/// through the shared background decoder instead of holding every frame.
+const STREAM_ANIMATIONS_OVER_BYTES: u64 = 32 * 1024 * 1024;
+
+/// Decode limits that let animated GIF, WebP, and APNG files play back while bounding memory.
+pub(crate) const fn animation_limits() -> ImageLimits {
+    ImageLimits::new().with_stream_animations_over(STREAM_ANIMATIONS_OVER_BYTES)
+}
+
 pub(super) struct LoadResult {
     pub(super) path: Arc<Path>,
     pub(super) request_id: u64,
@@ -48,6 +57,11 @@ pub struct PreviewEntry {
     pub image: Image,
     /// Whether decoding has finished (successfully or with an error).
     pub done: bool,
+    /// Animated decode of the same file, created on demand while the thumbnail is selected or
+    /// hovered.
+    pub animation: Option<Image>,
+    /// Whether `animation` has finished decoding (successfully or with an error).
+    pub animation_done: bool,
 }
 
 /// One pre-rendered EXIF metadata row displayed in the viewer panel.
@@ -113,6 +127,8 @@ pub struct State {
     pub(super) selected_file_index: Option<usize>,
     pub(super) selected_image: Option<(Arc<Path>, Image)>,
     pub(super) selected_image_ready: bool,
+    /// Thumbnail under the pointer in the grid, whose preview may animate.
+    pub(super) hovered_file: Option<Arc<Path>>,
     /// Retained thumbnail previews for the image files of the current folder.
     pub previews: HashMap<PathBuf, PreviewEntry>,
     /// Directory whose image files are currently synced into `previews`.
@@ -153,6 +169,7 @@ impl Default for State {
             selected_file_index: None,
             selected_image: None,
             selected_image_ready: true,
+            hovered_file: None,
             previews: HashMap::new(),
             previews_synced: None,
             viewer: None,

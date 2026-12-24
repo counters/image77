@@ -6,9 +6,9 @@ use std::sync::Arc;
 use rune::tok::{self, type_};
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text, text_static};
 
-use crate::app::{State, open_viewer, select_file};
+use crate::app::{State, hover_file, open_viewer, select_file};
 use crate::view::error_color;
-use image77_core::directory::{ExtensionDisplay, FileKind, ImageFile};
+use image77_core::directory::{ExtensionDisplay, FileKind, ImageFile, may_animate};
 use image77_core::tree::LoadState;
 
 /// Tile width in logical points.
@@ -135,10 +135,11 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
         FileKind::Raw => raw_placeholder(file, t),
         FileKind::Image => image_thumbnail(s, file, t, scale),
     };
+    let hover_path = may_animate(&file.path).then(|| Arc::clone(&shared_path));
     let press_path = Arc::clone(&shared_path);
     let open_path = Arc::clone(&shared_path);
     let open_key_path = shared_path;
-    col()
+    let mut cell = col()
         .key(key)
         .w(CELL_W)
         .h(CELL_H)
@@ -164,16 +165,19 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
                 true
             }
             _ => false,
-        })
-        .child(preview)
-        .child(
-            text(&name)
-                .w_full()
-                .min_w(0.0)
-                .font(type_::LABEL)
-                .color(if selected { t.text } else { t.text_secondary })
-                .truncate(),
-        )
+        });
+    if let Some(hover_path) = hover_path {
+        cell = cell
+            .on_hover_change(move |s: &mut State, inside, _| hover_file(s, &hover_path, inside));
+    }
+    cell.child(preview).child(
+        text(&name)
+            .w_full()
+            .min_w(0.0)
+            .font(type_::LABEL)
+            .color(if selected { t.text } else { t.text_secondary })
+            .truncate(),
+    )
 }
 
 fn raw_placeholder(file: &ImageFile, t: &tok::Theme) -> El {
@@ -208,17 +212,24 @@ fn image_thumbnail(s: &State, file: &ImageFile, t: &tok::Theme, _scale: f32) -> 
     if !entry.done {
         return message_box("Loading\u{2026}", t);
     }
-    if entry.image.is_ready() {
+    // The animated handle takes over once it is ready; until then, and for still images,
+    // the static first-frame preview stays on screen.
+    let image = entry
+        .animation
+        .as_ref()
+        .filter(|animation| animation.is_ready())
+        .unwrap_or(&entry.image);
+    if image.is_ready() {
         el().w(THUMB_W)
             .h(THUMB_H)
             .radius(tok::radius::SM)
             .clip_rounded(tok::radius::SM)
             .fill(t.control_track)
-            .pixels_fit(entry.image.pixels(), SurfaceFit::Fit)
+            .pixels_fit(image.pixels(), SurfaceFit::Fit)
             .a11y_hidden()
-    } else if entry.image.error().is_some() {
+    } else if image.error().is_some() {
         message_box(
-            if entry.image.is_not_found() {
+            if image.is_not_found() {
                 "Not found"
             } else {
                 "No preview"

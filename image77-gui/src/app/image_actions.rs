@@ -10,7 +10,7 @@ use image77_core::directory::FileKind;
 use image77_core::exif;
 
 use super::startup::WINDOW_SIZE;
-use super::state::{ExifResult, ExifState, State, Viewer, viewer_image_box};
+use super::state::{ExifResult, ExifState, State, Viewer, animation_limits, viewer_image_box};
 
 #[derive(Clone, Copy)]
 enum ViewerDirection {
@@ -99,6 +99,30 @@ fn select_file_at(
     state.selected_file_index = file_index;
 }
 
+/// Tracks the thumbnail under the pointer so only the hovered grid tile can animate.
+pub(crate) fn hover_file(state: &mut State, path: &Arc<Path>, inside: bool) {
+    if inside {
+        if !state
+            .hovered_file
+            .as_ref()
+            .is_some_and(|hovered| same_path(hovered, path))
+        {
+            state.hovered_file = Some(Arc::clone(path));
+        }
+    } else if state
+        .hovered_file
+        .as_ref()
+        .is_some_and(|hovered| same_path(hovered, path))
+    {
+        state.hovered_file = None;
+    }
+}
+
+/// Compares shared paths without allocating, fast-pathing identical allocations.
+fn same_path(left: &Arc<Path>, right: &Arc<Path>) -> bool {
+    Arc::ptr_eq(left, right) || left.as_ref() == right.as_ref()
+}
+
 /// Selects an image in the thumbnail grid.
 pub(crate) fn select_file(state: &mut State, path: &Path) {
     let (file_index, is_image) = match state.current_files() {
@@ -139,16 +163,18 @@ pub(crate) fn open_viewer(state: &mut State, path: &Path) {
     let request_id = state.next_request;
     state.next_request += 1;
     let image = (file.kind == FileKind::Image).then(|| {
-        state.cache.file_resized(
+        state.cache.file_resized_with_limits(
             &file.path,
             viewer_image_box(WINDOW_SIZE),
             1.0,
             SurfaceFit::Fit,
+            animation_limits(),
         )
     });
     let image_ready = image
         .as_ref()
         .is_none_or(|image| image.is_ready() || image.error().is_some());
+    state.hovered_file = None;
     state.viewer = Some(Viewer {
         file,
         image,
