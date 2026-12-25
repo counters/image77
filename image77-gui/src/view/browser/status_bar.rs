@@ -98,6 +98,5 @@ fn describe_file(s: &State, file: &ImageFile) -> String {
 }
 
 fn image_dimensions(s: &State) -> Option<[u32; 2]> {
-    let [width, height] = s.selected_image()?.intrinsic_size()?;
-    Some([width.round() as u32, height.round() as u32])
+    s.selected_dimensions()
 }

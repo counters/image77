@@ -1,5 +1,6 @@
 //! Application state, folder-picker handlers, background loads, and startup wiring.
 
+mod cache;
 mod exif_rows;
 mod image_actions;
 mod loading;
@@ -16,7 +17,9 @@ pub(crate) use image_actions::{
 pub use image77_core::viewer::{ExifState, Viewer};
 pub use loading::poll;
 pub(crate) use picker::request_folder;
-pub(crate) use settings_actions::{close_settings, open_settings, select_language};
+pub(crate) use settings_actions::{
+    close_settings, open_settings, select_language, set_cache_previews, set_cache_recursive,
+};
 pub use startup::{WINDOW_SIZE, setup, start};
 pub(crate) use state::ExifRow;
 pub use state::{PreviewEntry, State};

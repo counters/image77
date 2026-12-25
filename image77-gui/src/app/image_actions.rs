@@ -7,6 +7,7 @@ use image77_core::exif;
 use image77_core::session::{ExifRequest, Selection, ViewerOpened};
 use rune::SurfaceFit;
 
+use super::cache;
 use super::startup::WINDOW_SIZE;
 use super::state::{ExifResult, State, animation_limits, viewer_image_box};
 
@@ -50,15 +51,32 @@ pub(crate) fn select_file(state: &mut State, path: &Path) {
 
 /// Decodes and retains the small preview used by the status bar.
 fn set_selected_preview(state: &mut State, path: &Path, shared_path: Arc<Path>, is_image: bool) {
-    let preview = is_image.then(|| {
+    state.selected_image_size = None;
+    if !is_image {
+        state.selected_image = None;
+        state.selected_image_ready = true;
+        return;
+    }
+    let cacheable = state.preview_cache.is_some()
+        && !cache::is_svg_path(path)
+        && state
+            .find_file(path)
+            .is_some_and(|file| file.modified.is_some());
+    let preview = if cacheable {
+        state.selected_image_size = state.preview_source_sizes.get(path).copied();
+        state
+            .previews
+            .get(path)
+            .map(|entry| (Arc::clone(&shared_path), entry.image.clone()))
+    } else {
         let image = state.cache.file_resized(
             path,
             [STATUS_PREVIEW_MAX_PX, STATUS_PREVIEW_MAX_PX],
             1.0,
             SurfaceFit::Fit,
         );
-        (shared_path, image)
-    });
+        Some((shared_path, image))
+    };
     state.selected_image_ready = preview
         .as_ref()
         .is_none_or(|(_, image)| image.is_ready() || image.error().is_some());
@@ -70,6 +88,7 @@ pub(super) fn sync_selected_preview(state: &mut State) {
     if state.session.browser.selected_file.is_none() {
         state.selected_image = None;
         state.selected_image_ready = true;
+        state.selected_image_size = None;
     }
 }
 

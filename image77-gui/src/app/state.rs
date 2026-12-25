@@ -79,10 +79,20 @@ pub struct State {
     /// Small decoded preview used by the status bar for the selected file.
     pub selected_image: Option<(Arc<Path>, Image)>,
     pub(super) selected_image_ready: bool,
+    /// Original upright source dimensions for the selected file when known from the cache.
+    pub(super) selected_image_size: Option<[u32; 2]>,
     /// Retained thumbnail previews for the image files of the current folder.
     pub previews: HashMap<PathBuf, PreviewEntry>,
     /// Directory whose image files are currently synced into `previews`.
     pub(super) previews_synced: Option<Arc<Path>>,
+    /// Original upright source dimensions of cached previews in the current folder.
+    pub(super) preview_source_sizes: HashMap<PathBuf, [u32; 2]>,
+    /// Configured preview cache root, when one is active for this state.
+    pub(super) preview_cache_root: Option<PathBuf>,
+    /// Background preview cache service, when enabled.
+    pub(super) preview_cache: Option<super::cache::Service>,
+    /// Folder root for which recursive cache preparation is currently running.
+    pub(super) preview_recursive_root: Option<PathBuf>,
     /// Retained image decode for the fullscreen viewer.
     pub viewer_image: Option<Image>,
     /// Whether the viewer image has finished decoding or failed.
@@ -116,8 +126,13 @@ impl Default for State {
             picking: false,
             selected_image: None,
             selected_image_ready: true,
+            selected_image_size: None,
             previews: HashMap::new(),
             previews_synced: None,
+            preview_source_sizes: HashMap::new(),
+            preview_cache_root: None,
+            preview_cache: None,
+            preview_recursive_root: None,
             viewer_image: None,
             viewer_image_ready: true,
             exif_rows: Vec::new(),
@@ -136,6 +151,22 @@ impl Default for State {
 }
 
 impl State {
+    /// Configures the root directory used for persisted preview cache packs.
+    ///
+    /// Calling this starts the cache service when preview caching is enabled; [`State::default`]
+    /// itself performs no filesystem I/O and starts no cache threads.
+    pub fn set_preview_cache_root(&mut self, root: impl Into<PathBuf>) {
+        super::cache::set_root(self, root.into());
+    }
+
+    /// Returns the source dimensions `[width, height]` of the selected image, when known.
+    pub(crate) fn selected_dimensions(&self) -> Option<[u32; 2]> {
+        self.selected_image_size.or_else(|| {
+            let [width, height] = self.selected_image()?.intrinsic_size()?;
+            Some([width.round() as u32, height.round() as u32])
+        })
+    }
+
     /// Returns the tree for the current root folder.
     pub fn tree(&self) -> Option<&Tree> {
         self.session.browser.tree()

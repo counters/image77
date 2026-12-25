@@ -23,15 +23,23 @@ fn apply_folder_result(state: &mut State, result: FileDialogResult) {
     state.picking = false;
     match result {
         Ok(Some(path)) => {
+            let root = path.clone();
             let request = state.session.choose_folder(path);
             state.selected_image = None;
             state.selected_image_ready = true;
+            state.selected_image_size = None;
             state.viewer_image = None;
             state.viewer_image_ready = true;
             state.exif_rows.clear();
             state.previews.clear();
             state.previews_synced = None;
+            state.preview_source_sizes.clear();
             state.viewer_nav_hover = false;
+            state.preview_recursive_root = None;
+            if let Some(service) = state.preview_cache.as_ref() {
+                service.cancel_recursive();
+            }
+            let _ = root;
             if let Some(request) = request {
                 start_load(state, request);
             }
