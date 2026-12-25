@@ -1,16 +1,17 @@
-[package]
-name = "Image77"
-version = "0.1.2"
+[workspace]
+resolver = "3"
+members = ["image77-exif", "image77-core", "image77-storage", "image77-gui"]
+default-members = ["image77-gui"]
+
+[workspace.package]
+version = "0.1.3"
 edition = "2024"
 rust-version = "1.100.1"
 publish = false
 
-[lib]
-name = "image77"
-
-[[bin]]
-name = "image77"
-path = "src/main.rs"
-
-[dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "8e8f9d427fcb6773800aa33d78c2b2c0b476b7f9", features = ["native-file-dialog"] }
+[workspace.dependencies]
+image77-core = { path = "image77-core" }
+image77-exif = { path = "image77-exif" }
+image77-storage = { path = "image77-storage" }
+miniz_oxide = "0.9.1"
+stoolap = { version = "0.5.2", default-features = false }

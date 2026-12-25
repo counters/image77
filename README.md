@@ -20,7 +20,12 @@ browsing and metadata parsing happen locally: no account or network connection i
   scrollable panel showing file parameters and EXIF metadata.
 - Move between the folder's images in the fullscreen viewer with the arrows over the image or the
   `Left` / `Right` arrow keys.
-- Reads EXIF metadata from JPEG, PNG, WebP, and TIFF files.
+- Animated GIF, WebP, and APNG files play in the fullscreen viewer; in the thumbnail grid, the
+  selected and hovered tiles animate while the rest stay on the first frame.
+- Open **Settings** from the start screen or the browser toolbar to choose the language
+  preference: system default, English, or Russian. The choice is stored locally in an embedded
+  database.
+- Reads EXIF metadata from JPEG, PNG, WebP, TIFF, HEIC, AVIF, and Canon CR3 files.
 - Lists camera RAW files (CR2/CR3, NEF, ARW, DNG, RAF, and others) with a **RAW** placeholder;
   RAW preview is not supported yet.
 - Resizing the window rescales the layout without re-decoding images.
@@ -71,7 +76,6 @@ rm -rf ~/Applications/Image77.app                                        # macOS
 
 ## Notes
 
-- On Linux the folder picker requires a running XDG Desktop Portal service.
 - Image77 is free software licensed under the
   [GNU Affero General Public License v3.0](LICENSE).
 
