@@ -76,7 +76,6 @@ rm -rf ~/Applications/Image77.app                                        # macOS
 
 ## Notes
 
-- On Linux the folder picker requires a running XDG Desktop Portal service.
 - Image77 is free software licensed under the
   [GNU Affero General Public License v3.0](LICENSE).
 
