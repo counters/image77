@@ -20,6 +20,8 @@ browsing and metadata parsing happen locally: no account or network connection i
   scrollable panel showing file parameters and EXIF metadata.
 - Move between the folder's images in the fullscreen viewer with the arrows over the image or the
   `Left` / `Right` arrow keys.
+- Animated GIF, WebP, and APNG files play in the fullscreen viewer; in the thumbnail grid, the
+  selected and hovered tiles animate while the rest stay on the first frame.
 - Open **Settings** from the start screen or the browser toolbar to choose the language
   preference: system default, English, or Russian. The choice is stored locally in an embedded
   database.

@@ -141,7 +141,7 @@ fn selecting_language_persists_it_and_updates_state() {
         ("settings-language-system", LanguagePreference::System),
     ] {
         tap(&mut rt, key);
-        assert_eq!(rt.state.settings.language, expected);
+        assert_eq!(rt.state.session.settings.language, expected);
         assert!(rt.state.settings_error.is_none());
         assert_eq!(
             rt.state.database.as_ref().unwrap().load_language().unwrap(),
@@ -166,7 +166,7 @@ fn saving_errors_are_shown_and_keep_the_previous_selection() {
     tap(&mut rt, "settings-language-en");
 
     assert_eq!(
-        rt.state.settings.language,
+        rt.state.session.settings.language,
         LanguagePreference::System,
         "preference must not change when saving fails"
     );

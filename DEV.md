@@ -46,7 +46,13 @@ The repository is a root-flat Cargo workspace with four packages:
     byte buffers; tests must not depend on files in `tmp/`.
 - `image77-core` — std-only domain types and logic shared by frontends and storage:
   - `src/directory.rs` — one-level folder reading, file classification, and formatting helpers.
-  - `src/tree.rs` — directory tree model with load states and stale-result filtering.
+  - `src/tree.rs` — directory tree model with load states, stale-result filtering, and cached
+    view keys/strings.
+  - `src/browser.rs` — folder-browser state and pure selection/hover lookups.
+  - `src/viewer.rs` — fullscreen viewer state and metadata load states.
+  - `src/session.rs` — frontend-independent `Session` transitions (folder activation, tree
+    navigation, file selection, viewer navigation, stale-result filtering, and animation policy)
+    returning lightweight load/EXIF requests for adapters to execute.
   - `src/exif.rs` — file-backed metadata loading (`read`, first 8 MiB) on top of
     `image77-exif`; re-exports its metadata types.
   - `src/settings.rs` — `LanguagePreference`, `Language`, effective-language resolution, and
@@ -57,15 +63,18 @@ The repository is a root-flat Cargo workspace with four packages:
 - `image77-gui` — the Rune desktop frontend:
   - `src/lib.rs` — library root exporting `app` and `view`.
   - `src/main.rs` — thin binary entrypoint calling `image77_gui::app::start()`.
-  - `src/app.rs` and `src/app/` — application state, folder-picker and settings handlers,
-    background loads, and startup wiring. `startup::setup` opens the database at
-    `AppDirs::new("image77").data().join("database")` and loads settings; `State::default()`
-    performs no I/O.
-  - `src/view.rs` and `src/view/` — pure view function and presentational modules for the start
-    screen, toolbar, directory tree, thumbnails, status bar, fullscreen viewer, and modal
-    settings dialog (`settings.rs`).
-  - `tests/folder_picker.rs`, `tests/settings.rs` — Runtime integration tests for the folder
-    picker and settings dialog flows.
+  - `src/app.rs` and `src/app/` — Rune/IO adapters around `image77_core::Session`: application
+    state and cached handles (`state.rs`), background folder/EXIF I/O and preview animation
+    synchronization (`loading.rs`), image/viewer and tree action handlers, EXIF row formatting
+    (`exif_rows.rs`), folder picker, settings persistence, and startup wiring. `startup::setup`
+    opens the database at `AppDirs::new("image77").data().join("database")` and loads settings;
+    `State::default()` performs no I/O.
+  - `src/view.rs` and `src/view/` — pure view function and presentational modules:
+    `start.rs` for the start screen, `browser.rs` with `browser/` panels (toolbar, directory
+    tree, thumbnails, status bar), `viewer.rs` with `viewer/` panes (`image.rs`, `info.rs`),
+    `settings.rs` for the modal dialog, and `components.rs` for shared primitives.
+  - `tests/folder_picker.rs`, `tests/gif_animation.rs`, `tests/settings.rs` — Runtime integration
+    tests for the folder picker, animation, and settings dialog flows.
 
 A future `image77-server` package will depend on `image77-core` and `image77-storage` without
 depending on Rune or the GUI crate.
@@ -126,7 +135,7 @@ Use synthetic bytes and random placeholder prompts/model names in tests; do not 
 
 ## Rune dependency
 
-The Rune version is pinned in the root workspace `Cargo.toml` and `.rune-pin.json`:
+The Rune version is pinned in `image77-gui/Cargo.toml` and `.rune-pin.json`:
 
 - revision `fe9b5cfd5409a32d66958d3ecad4645197ae2c75` (`dev` branch, 2026-12-23);
 - only the core `rune` crate with the `native-file-dialog` feature;

@@ -2,8 +2,6 @@
 
 use rune::{FileDialogOptions, FileDialogResult, Tx};
 
-use image77_core::tree::Tree;
-
 use super::loading::start_load;
 use super::state::State;
 
@@ -25,22 +23,21 @@ fn apply_folder_result(state: &mut State, result: FileDialogResult) {
     state.picking = false;
     match result {
         Ok(Some(path)) => {
-            let tree = Tree::new(path);
-            state.selected = Some(tree.root_path().to_path_buf());
-            state.error = None;
-            state.selected_file = None;
-            state.selected_file_index = None;
+            let request = state.session.choose_folder(path);
             state.selected_image = None;
+            state.selected_image_ready = true;
+            state.viewer_image = None;
+            state.viewer_image_ready = true;
+            state.exif_rows.clear();
             state.previews.clear();
             state.previews_synced = None;
-            state.viewer = None;
             state.viewer_nav_hover = false;
-            let root_path = std::sync::Arc::clone(tree.root_node().shared_path());
-            state.tree = Some(tree);
-            start_load(state, root_path);
+            if let Some(request) = request {
+                start_load(state, request);
+            }
         }
         Ok(None) => {}
-        Err(error) => state.error = Some(error.to_string()),
+        Err(error) => state.session.browser.error = Some(error.to_string()),
     }
 }
 
@@ -59,9 +56,9 @@ mod tests {
         let chosen = PathBuf::from("/tmp/photo-library");
 
         apply_folder_result(&mut state, Ok(Some(chosen.clone())));
-        assert_eq!(state.selected, Some(chosen.clone()));
+        assert_eq!(state.session.browser.selected, Some(chosen.clone()));
         assert!(!state.picking);
-        assert!(state.tree.is_some());
+        assert!(state.tree().is_some());
 
         state.picking = true;
         apply_folder_result(
@@ -69,8 +66,11 @@ mod tests {
             Err(FileDialogError("portal unavailable".into())),
         );
 
-        assert_eq!(state.selected, Some(chosen));
-        assert_eq!(state.error.as_deref(), Some("portal unavailable"));
+        assert_eq!(state.session.browser.selected, Some(chosen));
+        assert_eq!(
+            state.session.browser.error.as_deref(),
+            Some("portal unavailable")
+        );
         assert!(!state.picking);
     }
 }

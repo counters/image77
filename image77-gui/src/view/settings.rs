@@ -5,7 +5,7 @@ use rune::tok::{self, type_};
 use rune::{Color, Cursor, El, col, el, row, text, text_static};
 
 use crate::app::{State, close_settings, select_language};
-use crate::view::error_color;
+use crate::view::components::error_color;
 
 const DIALOG_W: f32 = 360.0;
 
@@ -120,7 +120,7 @@ fn language_options(s: &State, t: &tok::Theme, accent: Color) -> El {
         .w_full()
         .gap(tok::space::S1);
     for (preference, key, label) in OPTIONS {
-        let selected = s.settings.language == preference;
+        let selected = s.session.settings.language == preference;
         let indicator = el()
             .size(16.0, 16.0)
             .radius(8.0)

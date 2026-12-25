@@ -1,5 +1,6 @@
-//! Application state, folder-picker handlers, background directory loads, and startup wiring.
+//! Application state, folder-picker handlers, background loads, and startup wiring.
 
+mod exif_rows;
 mod image_actions;
 mod loading;
 mod picker;
@@ -9,13 +10,16 @@ mod state;
 mod tree_actions;
 
 pub(crate) use image_actions::{
-    close_viewer, next_viewer, open_viewer, previous_viewer, select_file, viewer_navigation,
+    close_viewer, hover_file, next_viewer, open_viewer, previous_viewer, select_file,
+    viewer_navigation,
 };
+pub use image77_core::viewer::{ExifState, Viewer};
 pub use loading::poll;
 pub(crate) use picker::request_folder;
 pub(crate) use settings_actions::{close_settings, open_settings, select_language};
 pub use startup::{WINDOW_SIZE, setup, start};
-pub use state::{ExifState, PreviewEntry, State, Viewer};
+pub(crate) use state::ExifRow;
+pub use state::{PreviewEntry, State};
 pub(crate) use state::{VIEWER_IMAGE_PADDING, VIEWER_PANEL_W, VIEWER_TOOLBAR_H, viewer_image_box};
 pub(crate) use tree_actions::{
     collapse_tree_dir, expand_tree_dir, move_tree_selection, select_parent_tree_dir,

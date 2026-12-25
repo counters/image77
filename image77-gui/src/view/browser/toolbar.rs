@@ -6,7 +6,7 @@ use rune::tok::{self, type_};
 use rune::{Color, Cursor, El, row, text, text_static};
 
 use crate::app::{State, open_settings, request_folder};
-use crate::view::error_color;
+use crate::view::components::error_color;
 
 /// Builds the top toolbar shown while browsing a folder.
 pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
@@ -100,7 +100,7 @@ pub fn toolbar(s: &State, root: &Path, t: &tok::Theme, dark: bool) -> El {
                 .selectable(true),
         );
 
-    if let Some(error) = &s.error {
+    if let Some(error) = &s.session.browser.error {
         bar = bar.child(
             text(error.as_str())
                 .key("error")

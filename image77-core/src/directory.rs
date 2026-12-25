@@ -43,6 +43,9 @@ const IMAGE_EXTENSIONS: &[&str] = &[
     "tif", "tiff", "webp",
 ];
 
+/// Extensions of raster formats that can carry a multi-frame animation.
+const ANIMATABLE_EXTENSIONS: &[&str] = &["apng", "gif", "png", "webp"];
+
 const RAW_EXTENSIONS: &[&str] = &[
     "3fr", "ari", "arw", "bay", "cr2", "cr3", "crw", "dcs", "dcr", "dng", "drf", "eip", "erf",
     "fff", "gpr", "iiq", "k25", "kdc", "mdc", "mef", "mos", "mrw", "nef", "nrw", "orf", "pef",
@@ -67,6 +70,21 @@ pub fn classify_path(path: &Path) -> Option<FileKind> {
     } else {
         None
     }
+}
+
+/// Returns whether a path's extension is a format that can contain an animated image
+/// (GIF, APNG, and animated WebP), ignoring ASCII case.
+///
+/// The check is extension-based and allocation-free; still images sharing these extensions
+/// simply decode as a single frame.
+pub fn may_animate(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| {
+            ANIMATABLE_EXTENSIONS
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(extension))
+        })
 }
 
 /// Display adapter rendering a path's extension in ASCII uppercase without allocating.
@@ -235,6 +253,17 @@ mod tests {
         assert_eq!(classify_path(Path::new("shot.NeF")), Some(FileKind::Raw));
         assert_eq!(classify_path(Path::new("notes.txt")), None);
         assert_eq!(classify_path(Path::new("noextension")), None);
+    }
+
+    #[test]
+    fn detects_formats_that_can_animate() {
+        assert!(may_animate(Path::new("anim.GIF")));
+        assert!(may_animate(Path::new("photo.webp")));
+        assert!(may_animate(Path::new("sticker.apng")));
+        assert!(may_animate(Path::new("frame.png")));
+        assert!(!may_animate(Path::new("photo.JPG")));
+        assert!(!may_animate(Path::new("shot.CR3")));
+        assert!(!may_animate(Path::new("noextension")));
     }
 
     #[test]
