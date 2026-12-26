@@ -66,6 +66,6 @@ fn load_settings(state: &mut State) {
             state.settings_error = Some(format!("Cannot open settings database: {error}"));
         }
     }
-    state.preview_cache_root = Some(dirs.data().join(PREVIEW_CACHE_DIR));
+    state.preview_cache_root = Some(dirs.cache().join(PREVIEW_CACHE_DIR));
     cache::reconfigure(state);
 }

@@ -324,7 +324,7 @@ mod tests {
             assert!(pack.path().exists());
             assert!(
                 pack.path()
-                    .starts_with(dir.path.join("cache").join("blobs").join("256"))
+                    .starts_with(dir.path.join("cache").join("blobs").join("256x256"))
             );
             for entry in [&first, &second] {
                 let meta = pack.lookup(&entry.name, entry.stamp).unwrap();

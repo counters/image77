@@ -145,7 +145,7 @@ pub(crate) fn pack_path(
 ) -> std::path::PathBuf {
     let key = crate::identity::directory_key(directory, format, bucket_px);
     root.join("blobs")
-        .join(bucket_px.to_string())
+        .join(format!("{bucket_px}x{bucket_px}"))
         .join(format!("{}.pack", hex_encode(&key)))
 }
 
