@@ -201,6 +201,35 @@ impl WorkQueue {
         true
     }
 
+    /// Moves queued high-priority tasks for directories other than `keep_directory` into the
+    /// low-priority queue. Tasks for `keep_directory` stay in the high queue; active tasks are
+    /// left untouched. This lets a newly visible folder be served immediately while a previously
+    /// visible folder's cache keeps getting written in the background.
+    fn demote_other_directories(&self, keep_directory: &Path) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let tasks: Vec<Task> = state.high.drain(..).collect();
+        let mut demoted = VecDeque::new();
+        let mut retained = VecDeque::new();
+        for task in tasks {
+            if &*task.request.directory == keep_directory {
+                state.high_paths.insert(task.request.path.clone());
+                retained.push_back(task);
+            } else {
+                state.high_paths.remove(&task.request.path);
+                if !state.low_paths.contains(&task.request.path) {
+                    state.low_paths.insert(task.request.path.clone());
+                    demoted.push_back(task);
+                }
+            }
+        }
+        let has_demoted = !demoted.is_empty();
+        state.high = retained;
+        state.low.extend(demoted);
+        if has_demoted {
+            self.ready.notify_all();
+        }
+    }
+
     fn pop(&self) -> Option<Task> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
@@ -224,12 +253,6 @@ impl WorkQueue {
     fn finish(&self, path: &Path) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.active.remove(path);
-    }
-
-    fn cancel_low(&self) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.low.clear();
-        state.low_paths.clear();
     }
 
     fn stop(&self) {
@@ -323,7 +346,12 @@ impl Service {
     }
 
     /// Queues high-priority requests for the currently visible folder.
+    ///
+    /// Tasks for any previously visible folder that are still queued at high priority are demoted
+    /// to low priority, so the newly visible folder is served immediately while the previous
+    /// folder's cache keeps getting written in the background instead of being cancelled.
     pub(crate) fn request_visible(&self, directory: Arc<Path>, files: Vec<VisibleFile>) -> bool {
+        self.queue.demote_other_directories(&directory);
         let pack_slot = Arc::new(PackSlot::new(directory.to_path_buf()));
         let mut accepted = true;
         for file in files {
@@ -372,11 +400,15 @@ impl Service {
         handles.push(handle);
     }
 
-    /// Cancels recursive work that has not started yet.
+    /// Stops the recursive traversal from starting new work.
+    ///
+    /// Only the recursive walk itself is cancelled (via the generation counter). Already queued
+    /// low-priority cache writes - for example a previously visible folder that was demoted to
+    /// the background - keep draining, so its cache is still written even after leaving the
+    /// folder.
     pub(crate) fn cancel_recursive(&self) {
         self.recursive_active.store(false, Ordering::Release);
         self.recursive_generation.fetch_add(1, Ordering::AcqRel);
-        self.queue.cancel_low();
     }
 
     pub(crate) fn drain_events(&self) -> Vec<CacheEvent> {

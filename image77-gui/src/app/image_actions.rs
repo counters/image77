@@ -64,10 +64,21 @@ fn set_selected_preview(state: &mut State, path: &Path, shared_path: Arc<Path>, 
             .is_some_and(|file| file.modified.is_some());
     let preview = if cacheable {
         state.selected_image_size = state.preview_source_sizes.get(path).copied();
-        state
-            .previews
-            .get(path)
-            .map(|entry| (Arc::clone(&shared_path), entry.image.clone()))
+        // Prefer an already-ready cached preview. If it is not ready yet, decode it instantly
+        // (re-reading just this one file) so the status bar is not empty while waiting for the
+        // cache worker; the cached preview replaces it as soon as it becomes ready.
+        match state.previews.get(path) {
+            Some(entry) if entry.done => Some((Arc::clone(&shared_path), entry.image.clone())),
+            _ => {
+                let image = state.cache.file_resized(
+                    path,
+                    [STATUS_PREVIEW_MAX_PX, STATUS_PREVIEW_MAX_PX],
+                    1.0,
+                    SurfaceFit::Fit,
+                );
+                Some((shared_path, image))
+            }
+        }
     } else {
         let image = state.cache.file_resized(
             path,
