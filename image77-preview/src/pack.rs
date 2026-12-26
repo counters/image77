@@ -137,6 +137,9 @@ impl Pack {
 }
 
 /// Builds a `.pack` path for the given store root, directory identity, format, and bucket.
+///
+/// The pack is placed in a two-level hex shard directory (`<hh>/<hhhh>/`) so a single directory
+/// never holds thousands of pack files.
 pub(crate) fn pack_path(
     root: &std::path::Path,
     directory: &std::path::Path,
@@ -144,9 +147,12 @@ pub(crate) fn pack_path(
     bucket_px: u32,
 ) -> std::path::PathBuf {
     let key = crate::identity::directory_key(directory, format, bucket_px);
+    let hex = hex_encode(&key);
     root.join("blobs")
         .join(format!("{bucket_px}x{bucket_px}"))
-        .join(format!("{}.pack", hex_encode(&key)))
+        .join(&hex[0..2])
+        .join(&hex[2..4])
+        .join(format!("{hex}.pack"))
 }
 
 struct Header {
