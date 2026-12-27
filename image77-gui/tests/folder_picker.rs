@@ -1,12 +1,17 @@
 //! Integration tests for the Rune view, folder picker, and browser flow.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
+use image77_core::browser::SidebarTab;
 use image77_core::directory::format_size;
+use image77_core::index::IndexPhase;
 use image77_core::tree::{LoadState, row_key as tree_row_key};
 use image77_gui::app::{ExifState, State, WINDOW_SIZE, poll};
 use image77_gui::view::view;
+use image77_storage::Database;
 use rune::{Env, FileDialogKind, Key, KeyEvent, Mods, Runtime};
 
 const PNG_1X1: &[u8] = &[
@@ -985,4 +990,135 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
     hover_element(&mut rt, "viewer-toolbar");
     assert!(rt.find("viewer-previous").is_none());
     assert!(rt.find("viewer-next").is_none());
+}
+
+#[test]
+fn search_consent_can_be_declined_or_enabled_and_is_persisted() {
+    let folder = TempFolder::new("search-consent");
+    std::fs::write(folder.path.join("photo.png"), PNG_1X1).unwrap();
+    let database = Database::open_in_memory().unwrap();
+    let mut rt = runtime(true);
+    rt.state.database = Some(database.clone());
+    rt.state.session.attach_index(&database, Arc::new(|| {}));
+    open_key_dialog(&mut rt, &folder.path);
+
+    tap(&mut rt, "sidebar-tab-search");
+    assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Search);
+    assert!(rt.find("indexing-consent").is_some());
+    assert!(rt.find("search-form").is_none());
+
+    tap(&mut rt, "indexing-decline");
+    assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Tree);
+    assert!(rt.find("directory-tree").is_some());
+    assert!(!database.load_index_enabled().unwrap());
+
+    tap(&mut rt, "sidebar-tab-search");
+    tap(&mut rt, "indexing-enable");
+    assert!(rt.state.session.settings.index_enabled);
+    assert!(database.load_index_enabled().unwrap());
+    assert!(rt.find("search-form").is_some());
+    assert!(rt.find("indexing-consent").is_none());
+    wait_until(&mut rt, |state| {
+        state
+            .session
+            .index_status()
+            .is_some_and(|status| status.phase == IndexPhase::Finished)
+    });
+    rt.frame(0.0);
+    assert!(rt.find("indexing-status").is_none());
+}
+
+#[test]
+fn search_form_filters_results_and_reports_database_errors() {
+    let folder = TempFolder::new("search-results");
+    let photo = folder.path.join("photo.png");
+    std::fs::write(&photo, png_with_exif(&sample_exif_tiff())).unwrap();
+    std::fs::write(folder.path.join("plain.png"), PNG_1X1).unwrap();
+    let database = Database::open_in_memory().unwrap();
+    database.save_index_enabled(true).unwrap();
+    let mut rt = runtime(true);
+    rt.state.database = Some(database.clone());
+    rt.state.session.settings.index_enabled = true;
+    rt.state.session.attach_index(&database, Arc::new(|| {}));
+    open_key_dialog(&mut rt, &folder.path);
+    wait_until(&mut rt, |state| {
+        state
+            .session
+            .index_status()
+            .is_some_and(|status| status.phase == IndexPhase::Finished)
+    });
+
+    tap(&mut rt, "sidebar-tab-search");
+    rt.state.search_make.text = "acme".into();
+    rt.state.search_model.text = "Acme Camera X".into();
+    rt.frame(0.0);
+    tap(&mut rt, "search-ai");
+    assert!(rt.state.session.search_form.ai_generated);
+    tap(&mut rt, "search-submit");
+    assert!(rt.state.session.search_form.ai_generated);
+    assert!(
+        rt.state
+            .current_files()
+            .is_some_and(|files| files.is_empty())
+    );
+
+    tap(&mut rt, "search-ai");
+    tap(&mut rt, "search-submit");
+    assert!(rt.state.current_files().is_some_and(|files| {
+        files.len() == 1 && files[0].path == photo && files[0].name == "photo.png"
+    }));
+
+    rt.state.database = None;
+    tap(&mut rt, "search-submit");
+    assert_eq!(
+        element_text(&rt, "search-error").as_deref(),
+        Some("Cannot search: database is unavailable")
+    );
+}
+
+#[test]
+fn indexing_progress_shows_status_and_spinner_until_the_worker_finishes() {
+    let folder = TempFolder::new("indexing-status");
+    std::fs::write(folder.path.join("photo.png"), PNG_1X1).unwrap();
+    let database = Database::open_in_memory().unwrap();
+    let first_wake = Arc::new(AtomicBool::new(true));
+    let gate = Arc::new(Barrier::new(2));
+    let wake = {
+        let first_wake = Arc::clone(&first_wake);
+        let gate = Arc::clone(&gate);
+        Arc::new(move || {
+            if first_wake.swap(false, Ordering::AcqRel) {
+                gate.wait();
+            }
+        })
+    };
+    let mut rt = runtime(true);
+    rt.state.database = Some(database.clone());
+    rt.state.session.attach_index(&database, wake);
+    open_key_dialog(&mut rt, &folder.path);
+    tap(&mut rt, "sidebar-tab-search");
+    tap(&mut rt, "indexing-enable");
+
+    assert!(rt.find("indexing-spinner").is_some());
+    wait_until(&mut rt, |state| {
+        state
+            .session
+            .index_status()
+            .is_some_and(|status| status.phase == IndexPhase::Running && status.processed == 1)
+    });
+    assert_eq!(
+        element_text(&rt, "indexing-status-text").as_deref(),
+        Some("Indexing: 1 files")
+    );
+
+    gate.wait();
+    wait_until(&mut rt, |state| {
+        state
+            .session
+            .index_status()
+            .is_some_and(|status| status.phase == IndexPhase::Finished)
+    });
+    rt.frame(0.0);
+    assert!(rt.find("indexing-spinner").is_none());
+    assert!(rt.find("indexing-status").is_none());
 }

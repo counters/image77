@@ -11,7 +11,8 @@ const IMAGE_BRANDS: [&[u8]; 12] = [
     b"avif", b"avis",
 ];
 const CR3_BRAND: &[u8] = b"crx ";
-pub(crate) const CANON_CR3_UUID: &[u8] = b"\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48";
+pub(crate) const CANON_CR3_UUID: &[u8] =
+    b"\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Format {

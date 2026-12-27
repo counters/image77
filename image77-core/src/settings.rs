@@ -94,7 +94,9 @@ impl Default for Settings {
 
 impl Settings {
     /// Loads persisted settings from storage, converting raw values to domain types.
-    pub fn load(database: &image77_storage::Database) -> Result<Self, image77_storage::DatabaseError> {
+    pub fn load(
+        database: &image77_storage::Database,
+    ) -> Result<Self, image77_storage::DatabaseError> {
         let language = LanguagePreference::parse(&database.load_language_code()?)
             .unwrap_or(LanguagePreference::System);
         Ok(Self {

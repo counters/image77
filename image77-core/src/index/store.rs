@@ -7,14 +7,14 @@ use std::sync::mpsc::Sender;
 
 use image77_exif::ExifData;
 use image77_storage::{
-    Database, IndexedFile, INDEX_KIND_IMAGE, INDEX_KIND_RAW, INDEX_STATUS_ERROR,
-    INDEX_STATUS_INDEXED, INDEX_STATUS_NO_METADATA,
+    Database, INDEX_KIND_IMAGE, INDEX_KIND_RAW, INDEX_STATUS_ERROR, INDEX_STATUS_INDEXED,
+    INDEX_STATUS_NO_METADATA, IndexedFile,
 };
 
 use super::{IndexEvent, Wake};
 use crate::directory::{FileKind, classify_path};
 use crate::exif::Reader;
-use crate::search::{format_system_time_utc, format_unix_utc};
+use crate::search::format_system_time_utc;
 
 pub(super) fn run_worker(
     database: Database,
@@ -24,18 +24,13 @@ pub(super) fn run_worker(
     sender: Sender<IndexEvent>,
     wake: Wake,
 ) {
-    let result = index_root(
-        &database,
-        &root,
-        &cancel,
-        &mut |processed| {
-            let _ = sender.send(IndexEvent::Progress {
-                generation,
-                processed,
-            });
-            wake();
-        },
-    );
+    let result = index_root(&database, &root, &cancel, &mut |processed| {
+        let _ = sender.send(IndexEvent::Progress {
+            generation,
+            processed,
+        });
+        wake();
+    });
     if cancel.load(Ordering::Acquire) {
         return;
     }
@@ -47,7 +42,10 @@ pub(super) fn run_worker(
             });
         }
         Err(message) => {
-            let _ = sender.send(IndexEvent::Failed { generation, message });
+            let _ = sender.send(IndexEvent::Failed {
+                generation,
+                message,
+            });
         }
     }
     wake();
@@ -168,11 +166,6 @@ fn index_root(
     Ok(processed)
 }
 
-#[allow(dead_code)]
-fn timestamp_from_unix(seconds: i64) -> String {
-    format_unix_utc(seconds)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,10 +173,8 @@ mod tests {
 
     #[test]
     fn indexes_recursive_folder_and_finds_metadata() {
-        let root = std::env::temp_dir().join(format!(
-            "image77-index-worker-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("image77-index-worker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("sub")).unwrap();
         // Minimal TIFF with make/model/date/offset.

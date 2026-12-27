@@ -184,7 +184,12 @@ fn scan_png<S: RangeSource + ?Sized>(
             let start = scratch.len();
             scratch.resize(start + 8 + length_usize + 4, 0);
             scratch[start..start + 8].copy_from_slice(&header);
-            if read(source, data_start, &mut scratch[start + 8..start + 8 + length_usize]).is_none()
+            if read(
+                source,
+                data_start,
+                &mut scratch[start + 8..start + 8 + length_usize],
+            )
+            .is_none()
             {
                 break;
             }
@@ -320,13 +325,24 @@ fn scan_heif<S: RangeSource + ?Sized>(
                 let Some(box_header) = box_header(source, child, header.end) else {
                     break;
                 };
-                let payload_len = usize::try_from(box_header.end - box_header.payload_start).ok()?;
+                let payload_len =
+                    usize::try_from(box_header.end - box_header.payload_start).ok()?;
                 match &box_header.kind {
                     b"iinf" if payload_len <= MAX_ASSEMBLED_BYTES => {
-                        iinf = read_vec(source, box_header.payload_start, payload_len, MAX_ASSEMBLED_BYTES);
+                        iinf = read_vec(
+                            source,
+                            box_header.payload_start,
+                            payload_len,
+                            MAX_ASSEMBLED_BYTES,
+                        );
                     }
                     b"iloc" if payload_len <= MAX_ASSEMBLED_BYTES => {
-                        iloc = read_vec(source, box_header.payload_start, payload_len, MAX_ASSEMBLED_BYTES);
+                        iloc = read_vec(
+                            source,
+                            box_header.payload_start,
+                            payload_len,
+                            MAX_ASSEMBLED_BYTES,
+                        );
                     }
                     b"idat" => idat = Some((box_header.payload_start, box_header.end)),
                     _ => {}
@@ -343,10 +359,13 @@ fn scan_heif<S: RangeSource + ?Sized>(
                 1 => idat?.0,
                 _ => break,
             };
-            let total = location.extents.iter().try_fold(0usize, |acc, &(_, length)| {
-                let length = usize::try_from(length).ok()?;
-                acc.checked_add(length)
-            })?;
+            let total = location
+                .extents
+                .iter()
+                .try_fold(0usize, |acc, &(_, length)| {
+                    let length = usize::try_from(length).ok()?;
+                    acc.checked_add(length)
+                })?;
             if total > MAX_ASSEMBLED_BYTES {
                 break;
             }
@@ -402,8 +421,20 @@ fn scan_cr3<S: RangeSource + ?Sized>(
             break;
         };
         match &header.kind {
-            b"moov" => scan_cr3_children(source, header.payload_start, header.end, &mut cmt1, &mut cmt2),
-            b"uuid" => scan_cr3_uuid(source, header.payload_start, header.end, &mut cmt1, &mut cmt2),
+            b"moov" => scan_cr3_children(
+                source,
+                header.payload_start,
+                header.end,
+                &mut cmt1,
+                &mut cmt2,
+            ),
+            b"uuid" => scan_cr3_uuid(
+                source,
+                header.payload_start,
+                header.end,
+                &mut cmt1,
+                &mut cmt2,
+            ),
             _ => {}
         }
         offset = header.end;
@@ -461,7 +492,7 @@ fn scan_cr3_uuid<S: RangeSource + ?Sized>(
         return;
     }
     let mut uuid = [0u8; 16];
-    if read(source, payload_start, &mut uuid).is_none() || &uuid != bmff::CANON_CR3_UUID {
+    if read(source, payload_start, &mut uuid).is_none() || uuid.as_slice() != bmff::CANON_CR3_UUID {
         return;
     }
     let mut offset = payload_start + 16;
@@ -475,10 +506,20 @@ fn scan_cr3_uuid<S: RangeSource + ?Sized>(
         {
             match &header.kind {
                 b"CMT1" if cmt1.is_none() => {
-                    *cmt1 = read_vec(source, header.payload_start, payload_len, MAX_ASSEMBLED_BYTES);
+                    *cmt1 = read_vec(
+                        source,
+                        header.payload_start,
+                        payload_len,
+                        MAX_ASSEMBLED_BYTES,
+                    );
                 }
                 b"CMT2" if cmt2.is_none() => {
-                    *cmt2 = read_vec(source, header.payload_start, payload_len, MAX_ASSEMBLED_BYTES);
+                    *cmt2 = read_vec(
+                        source,
+                        header.payload_start,
+                        payload_len,
+                        MAX_ASSEMBLED_BYTES,
+                    );
                 }
                 _ => {}
             }
@@ -565,7 +606,9 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
         let original_offset = queue[head];
         head += 1;
         if original_offset == 0
-            || ifds.iter().any(|ifd| ifd.original_offset == original_offset)
+            || ifds
+                .iter()
+                .any(|ifd| ifd.original_offset == original_offset)
         {
             continue;
         }
@@ -600,7 +643,10 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
                 5 | 10 | 12 => 8,
                 _ => continue,
             };
-            let Some(total) = usize::try_from(count).ok().and_then(|c| c.checked_mul(type_size)) else {
+            let Some(total) = usize::try_from(count)
+                .ok()
+                .and_then(|c| c.checked_mul(type_size))
+            else {
                 continue;
             };
             if total == 0 || total > MAX_VALUE_BYTES {
@@ -626,7 +672,8 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
             let value = if total <= 4 {
                 raw[8..8 + total].to_vec()
             } else {
-                let value_offset = base.checked_add(u64::from(endian.u32([raw[8], raw[9], raw[10], raw[11]])))?;
+                let value_offset =
+                    base.checked_add(u64::from(endian.u32([raw[8], raw[9], raw[10], raw[11]])))?;
                 if value_offset.checked_add(total as u64)? > limit {
                     continue;
                 }

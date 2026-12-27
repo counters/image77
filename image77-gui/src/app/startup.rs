@@ -1,5 +1,6 @@
 //! Application startup, window configuration, and settings database loading.
 
+use image77_core::settings::Settings;
 use image77_storage::Database;
 use rune::{AppSpec, ImageCache, Waker};
 
@@ -45,21 +46,17 @@ fn load_settings(state: &mut State) {
     let path = dirs.data().join(DATABASE_DIR);
     match Database::open(&path) {
         Ok(database) => {
-            match database.load_language() {
-                Ok(language) => {
-                    state.session.settings.language = language;
+            match Settings::load(&database) {
+                Ok(settings) => {
+                    state.session.settings = settings;
                     state.settings_error = None;
                 }
                 Err(error) => {
                     state.settings_error = Some(format!("Cannot load settings: {error}"));
                 }
             }
-            if let Ok(previews) = database.load_cache_previews() {
-                state.session.settings.cache_previews = previews;
-            }
-            if let Ok(recursive) = database.load_cache_recursive() {
-                state.session.settings.cache_recursive = recursive;
-            }
+            let wake = state.waker.clone();
+            state.session.attach_index(&database, wake);
             state.database = Some(database);
         }
         Err(error) => {

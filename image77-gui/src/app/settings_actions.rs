@@ -24,7 +24,7 @@ pub(crate) fn select_language(state: &mut State, preference: LanguagePreference)
         state.settings_error = Some("Cannot save settings: database is unavailable".into());
         return;
     };
-    match database.save_language(preference) {
+    match Settings::save_language(database, preference) {
         Ok(()) => {
             state.session.settings.language = preference;
             state.settings_error = None;
@@ -120,14 +120,18 @@ mod tests {
         assert_eq!(state.session.settings.language, LanguagePreference::Russian);
         assert!(state.settings_error.is_none());
         assert_eq!(
-            state.database.as_ref().unwrap().load_language().unwrap(),
+            Settings::load(state.database.as_ref().unwrap())
+                .unwrap()
+                .language,
             LanguagePreference::Russian
         );
 
         select_language(&mut state, LanguagePreference::System);
         assert_eq!(state.session.settings.language, LanguagePreference::System);
         assert_eq!(
-            state.database.as_ref().unwrap().load_language().unwrap(),
+            Settings::load(state.database.as_ref().unwrap())
+                .unwrap()
+                .language,
             LanguagePreference::System
         );
     }
@@ -149,7 +153,9 @@ mod tests {
         assert_eq!(state.session.settings.language, LanguagePreference::English);
         assert!(state.settings_error.is_none());
         assert_eq!(
-            state.database.as_ref().unwrap().load_language().unwrap(),
+            Settings::load(state.database.as_ref().unwrap())
+                .unwrap()
+                .language,
             LanguagePreference::System
         );
     }

@@ -144,7 +144,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image77_storage::{IndexedFile, INDEX_STATUS_INDEXED};
+    use image77_storage::{INDEX_STATUS_INDEXED, IndexedFile};
 
     #[test]
     fn form_query_trims_and_maps_ai_filter() {

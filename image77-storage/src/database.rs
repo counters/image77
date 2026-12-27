@@ -12,8 +12,8 @@ pub mod schema;
 pub mod settings;
 
 pub use index::{
-    IndexedFile, IndexFileRow, INDEX_KIND_IMAGE, INDEX_KIND_RAW, INDEX_STATUS_ERROR,
-    INDEX_STATUS_INDEXED, INDEX_STATUS_NO_METADATA,
+    INDEX_KIND_IMAGE, INDEX_KIND_RAW, INDEX_STATUS_ERROR, INDEX_STATUS_INDEXED,
+    INDEX_STATUS_NO_METADATA, IndexFileRow, IndexedFile,
 };
 pub use settings::DatabaseError;
 
@@ -195,8 +195,11 @@ mod tests {
         let dsn = format!("file://{}", path.to_str().unwrap());
         let raw = StoolapDatabase::open(&dsn).unwrap();
         raw.execute(schema::CREATE_SETTINGS, ()).unwrap();
-        raw.execute("INSERT INTO settings (id, language) VALUES (1, $1)", ("ru",))
-            .unwrap();
+        raw.execute(
+            "INSERT INTO settings (id, language) VALUES (1, $1)",
+            ("ru",),
+        )
+        .unwrap();
         raw.close().unwrap();
 
         let db = Database::open(&path).unwrap();
@@ -209,7 +212,10 @@ mod tests {
     fn unknown_stored_code_is_returned_as_is() {
         let db = Database::open_in_memory().unwrap();
         db.inner
-            .execute("INSERT INTO settings (id, language) VALUES (1, $1)", ("de",))
+            .execute(
+                "INSERT INTO settings (id, language) VALUES (1, $1)",
+                ("de",),
+            )
             .unwrap();
         assert_eq!(db.load_language_code().unwrap(), "de");
     }

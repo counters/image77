@@ -107,7 +107,9 @@ fn row_opt_string(value: Option<&Value>) -> Option<String> {
 }
 
 fn timestamp_to_unix(value: Option<&Value>) -> Option<i64> {
-    value.and_then(Value::as_timestamp).map(|stamp| stamp.timestamp())
+    value
+        .and_then(Value::as_timestamp)
+        .map(|stamp| stamp.timestamp())
 }
 
 /// Normalizes a user-facing string into a dictionary match key: lowercase, whitespace
@@ -141,8 +143,10 @@ impl Database {
              RETURNING id",
             (root,),
         )?;
-        self.inner
-            .execute("DELETE FROM index_root_files WHERE root_id = $1", (root_id,))?;
+        self.inner.execute(
+            "DELETE FROM index_root_files WHERE root_id = $1",
+            (root_id,),
+        )?;
         Ok(root_id)
     }
 
@@ -181,9 +185,7 @@ impl Database {
                 make_id,
                 model_id,
                 file.taken_at.as_deref(),
-                file
-                    .taken_utc_offset_minutes
-                    .map(|value| value as i64),
+                file.taken_utc_offset_minutes.map(|value| value as i64),
                 file.ai_generated,
                 file.status as i64,
                 file.error.as_deref(),
@@ -223,7 +225,7 @@ impl Database {
         let make_id = make.map(|text| self.find_make_id(text)).transpose()?;
         let model_id = model.map(|text| self.find_model_id(text)).transpose()?;
 
-        let mut rows = self.inner.query(
+        let rows = self.inner.query(
             "SELECT f.path, f.name, f.kind, f.size, f.modified, m.name, mo.name, \
                  f.taken_at, f.taken_utc_offset_minutes, f.ai_generated, f.status \
              FROM index_files f \
@@ -239,7 +241,7 @@ impl Database {
             (root, make_id, model_id, ai_generated),
         )?;
         let mut results = Vec::new();
-        while let Some(row) = rows.next() {
+        for row in rows {
             let row = row?;
             results.push(IndexFileRow::from_row(&row)?);
         }
@@ -302,7 +304,7 @@ impl Database {
             "INSERT INTO index_models (make_id, name, match_key) VALUES ($1, $2, $3) \
              ON CONFLICT (make_id, match_key) DO UPDATE SET name = EXCLUDED.name \
              RETURNING id",
-            (make_id as i64, model, key),
+            (make_id, model, key),
         )?;
         Ok(Some(id))
     }
@@ -360,12 +362,15 @@ mod tests {
     fn reindex_replaces_root_files() {
         let db = db();
         let root_id = db.start_root_index("/photos").unwrap();
-        db.upsert_indexed_file(root_id, &indexed_file("/photos/a.jpg")).unwrap();
-        db.upsert_indexed_file(root_id, &indexed_file("/photos/b.jpg")).unwrap();
+        db.upsert_indexed_file(root_id, &indexed_file("/photos/a.jpg"))
+            .unwrap();
+        db.upsert_indexed_file(root_id, &indexed_file("/photos/b.jpg"))
+            .unwrap();
 
         let same_root = db.start_root_index("/photos").unwrap();
         assert_eq!(same_root, root_id);
-        db.upsert_indexed_file(root_id, &indexed_file("/photos/a.jpg")).unwrap();
+        db.upsert_indexed_file(root_id, &indexed_file("/photos/a.jpg"))
+            .unwrap();
         db.finish_root_index(root_id).unwrap();
 
         let results = db.search_index("/photos", None, None, None).unwrap();
@@ -394,7 +399,9 @@ mod tests {
         db.upsert_indexed_file(root_id, &nikon).unwrap();
         db.upsert_indexed_file(root_id, &nomake).unwrap();
 
-        let by_make = db.search_index("/photos", Some("canon"), None, None).unwrap();
+        let by_make = db
+            .search_index("/photos", Some("canon"), None, None)
+            .unwrap();
         assert_eq!(by_make.len(), 1);
         assert_eq!(by_make[0].name, "canon.jpg");
 
@@ -413,7 +420,8 @@ mod tests {
         assert_eq!(all.len(), 3);
 
         let other_root = db.start_root_index("/other").unwrap();
-        db.upsert_indexed_file(other_root, &indexed_file("/other/x.jpg")).unwrap();
+        db.upsert_indexed_file(other_root, &indexed_file("/other/x.jpg"))
+            .unwrap();
         let scoped = db.search_index("/photos", None, None, None).unwrap();
         assert_eq!(scoped.len(), 3);
     }

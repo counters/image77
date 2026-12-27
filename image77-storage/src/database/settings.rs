@@ -98,7 +98,10 @@ pub fn load_index_enabled(inner: &StoolapDatabase) -> Result<bool, DatabaseError
         return Ok(false);
     };
     let row = row?;
-    Ok(row.get_value(0).and_then(Value::as_boolean).unwrap_or(false))
+    Ok(row
+        .get_value(0)
+        .and_then(Value::as_boolean)
+        .unwrap_or(false))
 }
 
 /// Stores the indexing enable flag.
@@ -107,16 +110,17 @@ pub fn save_index_enabled(inner: &StoolapDatabase, enabled: bool) -> Result<(), 
     Ok(())
 }
 
-fn load_cache_row(
-    inner: &StoolapDatabase,
-) -> Result<Option<(bool, bool)>, DatabaseError> {
+fn load_cache_row(inner: &StoolapDatabase) -> Result<Option<(bool, bool)>, DatabaseError> {
     let mut rows = inner.query(SELECT_CACHE_SETTINGS, ())?;
     let Some(row) = rows.next() else {
         return Ok(None);
     };
     let row = row?;
     let previews = row.get_value(0).and_then(Value::as_boolean).unwrap_or(true);
-    let recursive = row.get_value(1).and_then(Value::as_boolean).unwrap_or(false);
+    let recursive = row
+        .get_value(1)
+        .and_then(Value::as_boolean)
+        .unwrap_or(false);
     Ok(Some((previews, recursive)))
 }
 

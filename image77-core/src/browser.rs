@@ -45,7 +45,10 @@ impl SearchView {
         let mut file_paths = Vec::with_capacity(files.len());
         let mut file_names = Vec::with_capacity(files.len());
         for file in &files {
-            file_keys.push(Rc::from(format!("search:{generation}:{}", file.path.display())));
+            file_keys.push(Rc::from(format!(
+                "search:{generation}:{}",
+                file.path.display()
+            )));
             file_paths.push(Arc::from(file.path.as_path()));
             file_names.push(Rc::from(file.name.as_str()));
         }

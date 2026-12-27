@@ -97,12 +97,10 @@ impl IndexService {
                 IndexEvent::Failed {
                     generation,
                     message,
-                } if generation == self.generation => {
-                    if self.status.phase == IndexPhase::Running {
-                        self.status.phase = IndexPhase::Failed(message);
-                        self.cancel = None;
-                        changed = true;
-                    }
+                } if generation == self.generation && self.status.phase == IndexPhase::Running => {
+                    self.status.phase = IndexPhase::Failed(message);
+                    self.cancel = None;
+                    changed = true;
                 }
                 _ => {}
             }

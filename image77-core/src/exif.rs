@@ -20,10 +20,7 @@ struct FileRangeSource {
 impl FileRangeSource {
     fn open(path: &Path) -> Result<Self, String> {
         let file = File::open(path).map_err(|error| error.to_string())?;
-        let len = file
-            .metadata()
-            .map_err(|error| error.to_string())?
-            .len();
+        let len = file.metadata().map_err(|error| error.to_string())?.len();
         Ok(Self { file, len })
     }
 }
@@ -34,7 +31,10 @@ impl RangeSource for FileRangeSource {
     }
 
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> bool {
-        if offset.checked_add(buf.len() as u64).is_none_or(|end| end > self.len) {
+        if offset
+            .checked_add(buf.len() as u64)
+            .is_none_or(|end| end > self.len)
+        {
             return false;
         }
         if self.file.seek(SeekFrom::Start(offset)).is_err() {
@@ -60,7 +60,9 @@ impl Default for Reader {
 impl Reader {
     /// Creates a reader with an empty reusable scratch buffer.
     pub fn new() -> Self {
-        Self { scratch: Vec::new() }
+        Self {
+            scratch: Vec::new(),
+        }
     }
 
     /// Reads metadata from `path` by reading only container headers and metadata ranges.

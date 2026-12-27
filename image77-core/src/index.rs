@@ -4,8 +4,6 @@ mod service;
 mod store;
 
 use std::path::PathBuf;
-#[cfg(test)]
-use std::path::Path;
 use std::sync::Arc;
 
 use image77_storage::Database;
@@ -61,10 +59,4 @@ pub(crate) fn start_root(
     wake: Wake,
 ) {
     store::run_worker(database, root, generation, cancel, sender, wake);
-}
-
-/// Convenience wrapper used by tests: indexes `root` synchronously in the current thread.
-#[cfg(test)]
-pub(crate) fn index_root_blocking(database: &Database, root: &Path) -> Result<u64, String> {
-    store::index_root_sync(database, root)
 }
