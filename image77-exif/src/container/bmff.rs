@@ -11,10 +11,10 @@ const IMAGE_BRANDS: [&[u8]; 12] = [
     b"avif", b"avis",
 ];
 const CR3_BRAND: &[u8] = b"crx ";
-const CANON_CR3_UUID: &[u8] = b"\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48";
+pub(crate) const CANON_CR3_UUID: &[u8] = b"\x85\xc0\xb6\x87\x82\x0f\x11\xe0\x81\x11\xf4\xce\x46\x2b\x6a\x48";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Format {
+pub(crate) enum Format {
     Heif,
     Cr3,
 }
@@ -41,7 +41,15 @@ fn detect(bytes: &[u8]) -> Option<Format> {
     if end < 16 {
         return None;
     }
-    let (brands, _) = bytes.get(8..end)?.as_chunks::<4>();
+    detect_brand_payload(bytes.get(8..end)?)
+}
+
+/// Detects the supported BMFF variant from the `ftyp` box payload.
+pub(crate) fn detect_brand_payload(payload: &[u8]) -> Option<Format> {
+    if payload.len() < 8 {
+        return None;
+    }
+    let (brands, _) = payload.as_chunks::<4>();
     let mut format = None;
     for (index, brand) in brands.iter().enumerate() {
         // Brand list layout: major brand, minor version, then compatible brands.
@@ -212,7 +220,7 @@ fn scan_heif<'a>(bytes: &'a [u8], collector: &mut Collector<'a>) {
     }
 }
 
-fn exif_item_id(iinf: &[u8]) -> Option<u32> {
+pub(crate) fn exif_item_id(iinf: &[u8]) -> Option<u32> {
     let mut cursor = Cursor::new(iinf);
     let version = cursor.u8()?;
     cursor.take(3)?;
@@ -249,12 +257,12 @@ fn infe_exif_id(payload: &[u8]) -> Option<u32> {
     (item_type == b"Exif").then_some(item_id)
 }
 
-struct ItemLocation {
-    construction: u8,
-    extents: Vec<(u64, u64)>,
+pub(crate) struct ItemLocation {
+    pub(crate) construction: u8,
+    pub(crate) extents: Vec<(u64, u64)>,
 }
 
-fn exif_item_location(iloc: &[u8], target: u32) -> Option<ItemLocation> {
+pub(crate) fn exif_item_location(iloc: &[u8], target: u32) -> Option<ItemLocation> {
     let mut cursor = Cursor::new(iloc);
     let version = cursor.u8()?;
     cursor.take(3)?;

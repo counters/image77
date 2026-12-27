@@ -4,9 +4,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::browser::Browser;
+use image77_storage::Database;
+
+use crate::browser::{Browser, SidebarTab};
 use crate::directory::{FileKind, FolderContents, ImageFile, may_animate};
 use crate::exif::ExifData;
+use crate::index::{IndexService, IndexStatus, Wake};
+use crate::search::{self, SearchForm};
 use crate::settings::Settings;
 use crate::tree::Tree;
 use crate::viewer::{ExifState, Viewer};
@@ -72,6 +76,13 @@ pub struct Session {
     pub viewer: Option<Viewer>,
     /// Persisted user settings loaded at startup.
     pub settings: Settings,
+    /// Which sidebar tab is active.
+    pub sidebar_tab: SidebarTab,
+    /// Current search form values.
+    pub search_form: SearchForm,
+    /// Last search error, if any.
+    pub search_error: Option<String>,
+    index: Option<IndexService>,
     next_request: u64,
 }
 
@@ -81,6 +92,10 @@ impl Default for Session {
             browser: Browser::default(),
             viewer: None,
             settings: Settings::default(),
+            sidebar_tab: SidebarTab::Tree,
+            search_form: SearchForm::default(),
+            search_error: None,
+            index: None,
             next_request: 1,
         }
     }
@@ -90,14 +105,24 @@ impl Session {
     /// Activates a newly chosen root folder and resets browser and viewer state.
     pub fn choose_folder(&mut self, path: PathBuf) -> Option<LoadRequest> {
         let tree = Tree::new(path);
+        let root_path = Arc::clone(tree.root_node().shared_path());
         self.browser.selected = Some(tree.root_path().to_path_buf());
         self.browser.error = None;
         self.browser.selected_file = None;
         self.browser.selected_file_index = None;
         self.browser.hovered_file = None;
+        self.browser.clear_search_results();
+        self.sidebar_tab = SidebarTab::Tree;
+        self.search_error = None;
         self.viewer = None;
-        let root_path = Arc::clone(tree.root_node().shared_path());
         self.browser.tree = Some(tree);
+        if let Some(index) = self.index.as_mut() {
+            if self.settings.index_enabled {
+                index.start(root_path.as_ref());
+            } else {
+                index.cancel();
+            }
+        }
         self.start_load(root_path)
     }
 
@@ -174,14 +199,13 @@ impl Session {
             let index = files.iter().position(|file| file.path.as_path() == path)?;
             (index, files[index].clone())
         };
-        let node = self.browser.current_node();
-        let shared_path = node
-            .and_then(|node| node.file_path_at(file_index))
-            .cloned()
+        let shared_path = self
+            .browser
+            .current_file_path(file_index)
             .unwrap_or_else(|| Arc::from(path));
-        let name_shared = node
-            .and_then(|node| node.file_name_at(file_index))
-            .cloned()
+        let name_shared = self
+            .browser
+            .current_file_name(file_index)
             .unwrap_or_else(|| Rc::from(file.name.as_str()));
         let is_image = file.kind == FileKind::Image;
         self.browser.selected_file = Some(path.to_path_buf());
@@ -380,6 +404,97 @@ impl Session {
     /// Returns the currently selected file in the loaded directory, if any.
     pub fn selected_file_entry(&self) -> Option<&ImageFile> {
         self.browser.selected_file_entry()
+    }
+
+    /// Switches the sidebar tab and shows or hides search results in the grid.
+    pub fn set_sidebar_tab(&mut self, tab: SidebarTab) {
+        if self.sidebar_tab == tab {
+            return;
+        }
+        self.sidebar_tab = tab;
+        self.browser.show_search_results(tab == SidebarTab::Search);
+        self.browser.selected_file = None;
+        self.browser.selected_file_index = None;
+        self.browser.hovered_file = None;
+    }
+
+    /// Returns whether the consent prompt for enabling indexing should be shown.
+    pub fn search_prompt_visible(&self) -> bool {
+        self.sidebar_tab == SidebarTab::Search && !self.settings.index_enabled
+    }
+
+    /// Returns whether the search form should be shown.
+    pub fn search_form_visible(&self) -> bool {
+        self.sidebar_tab == SidebarTab::Search && self.settings.index_enabled
+    }
+
+    /// Attaches the indexing service used for background recursive indexing.
+    pub fn attach_index(&mut self, database: &Database, wake: Wake) {
+        let mut service = IndexService::new(database.clone(), wake);
+        if self.settings.index_enabled
+            && let Some(tree) = self.browser.tree()
+        {
+            service.start(tree.root_path());
+        }
+        self.index = Some(service);
+    }
+
+    /// Persists the indexing enable flag and starts indexing the open root.
+    pub fn enable_indexing(&mut self, database: &Database) -> Result<(), String> {
+        database
+            .save_index_enabled(true)
+            .map_err(|error| error.to_string())?;
+        self.settings.index_enabled = true;
+        if let Some(index) = self.index.as_mut()
+            && let Some(tree) = self.browser.tree()
+        {
+            index.start(tree.root_path());
+        }
+        Ok(())
+    }
+
+    /// Declines indexing consent and returns to the Tree tab.
+    pub fn decline_indexing(&mut self) {
+        self.set_sidebar_tab(SidebarTab::Tree);
+    }
+
+    /// Runs the current search form against `database` for the open root.
+    pub fn submit_search(&mut self, database: &Database) -> Result<(), String> {
+        let Some(root) = self
+            .browser
+            .tree()
+            .map(|tree| tree.root_path().to_path_buf())
+        else {
+            let message = "No folder is open".to_string();
+            self.search_error = Some(message.clone());
+            return Err(message);
+        };
+        let query = self.search_form.query();
+        match search::execute(database, &root, &query) {
+            Ok(results) => {
+                self.browser.set_search_results(results.files);
+                self.search_error = None;
+                self.viewer = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.browser.clear_search_results();
+                self.sidebar_tab = SidebarTab::Search;
+                self.browser.show_search_results(true);
+                self.search_error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    /// Polls background indexing events, returning whether status changed.
+    pub fn poll_index(&mut self) -> bool {
+        self.index.as_mut().is_some_and(IndexService::poll)
+    }
+
+    /// Returns the current indexing status, when the service is attached.
+    pub fn index_status(&self) -> Option<&IndexStatus> {
+        self.index.as_ref().map(IndexService::status)
     }
 }
 

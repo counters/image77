@@ -345,6 +345,7 @@ name = "image77-core"
 version = "0.1.3"
 dependencies = [
  "image77-exif",
+ "image77-storage",
 ]
 
 [[package]]
@@ -376,7 +377,6 @@ dependencies = [
 name = "image77-storage"
 version = "0.1.3"
 dependencies = [
- "image77-core",
  "stoolap",
 ]
 

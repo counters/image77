@@ -1,6 +1,6 @@
 //! Image container detection and metadata scanning.
 
-mod bmff;
+pub(crate) mod bmff;
 mod jpeg;
 mod png;
 mod webp;
@@ -27,7 +27,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Option<ExifData<'_>> {
     collector.finish()
 }
 
-fn looks_like_tiff(bytes: &[u8]) -> bool {
+pub(crate) fn looks_like_tiff(bytes: &[u8]) -> bool {
     bytes.len() >= 8
         && (&bytes[0..2] == b"II" || &bytes[0..2] == b"MM")
         && ((bytes[2] == 42 && bytes[3] == 0) || (bytes[2] == 0 && bytes[3] == 42))

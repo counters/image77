@@ -77,6 +77,8 @@ pub struct Settings {
     pub cache_previews: bool,
     /// Whether previews are prepared recursively for folders below the open directory.
     pub cache_recursive: bool,
+    /// Whether the open folder root is indexed for EXIF search after user consent.
+    pub index_enabled: bool,
 }
 
 impl Default for Settings {
@@ -85,11 +87,32 @@ impl Default for Settings {
             language: LanguagePreference::System,
             cache_previews: true,
             cache_recursive: false,
+            index_enabled: false,
         }
     }
 }
 
 impl Settings {
+    /// Loads persisted settings from storage, converting raw values to domain types.
+    pub fn load(database: &image77_storage::Database) -> Result<Self, image77_storage::DatabaseError> {
+        let language = LanguagePreference::parse(&database.load_language_code()?)
+            .unwrap_or(LanguagePreference::System);
+        Ok(Self {
+            language,
+            cache_previews: database.load_cache_previews()?,
+            cache_recursive: database.load_cache_recursive()?,
+            index_enabled: database.load_index_enabled()?,
+        })
+    }
+
+    /// Saves the language preference through the raw storage API.
+    pub fn save_language(
+        database: &image77_storage::Database,
+        preference: LanguagePreference,
+    ) -> Result<(), image77_storage::DatabaseError> {
+        database.save_language_code(preference.as_str())
+    }
+
     /// Returns whether recursive cache preparation is active.
     ///
     /// Recursive preparation is always subordinate to the master preview cache switch.

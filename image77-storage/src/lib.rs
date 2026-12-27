@@ -8,4 +8,7 @@
 
 pub mod database;
 
-pub use database::{Database, DatabaseError};
+pub use database::{
+    Database, DatabaseError, IndexedFile, IndexFileRow, INDEX_KIND_IMAGE, INDEX_KIND_RAW,
+    INDEX_STATUS_ERROR, INDEX_STATUS_INDEXED, INDEX_STATUS_NO_METADATA,
+};
