@@ -11,6 +11,13 @@ const CREATE_SETTINGS: &str =
 const SELECT_LANGUAGE: &str = "SELECT language FROM settings WHERE id = 1";
 const SAVE_LANGUAGE: &str = "INSERT INTO settings (id, language) VALUES (1, $1) \
     ON CONFLICT (id) DO UPDATE SET language = EXCLUDED.language";
+const CREATE_CACHE_SETTINGS: &str = "CREATE TABLE IF NOT EXISTS cache_settings (\
+    id INTEGER PRIMARY KEY, previews BOOLEAN NOT NULL, recursive_folders BOOLEAN NOT NULL)";
+const SELECT_CACHE_SETTINGS: &str =
+    "SELECT previews, recursive_folders FROM cache_settings WHERE id = 1";
+const SAVE_CACHE_SETTINGS: &str = "INSERT INTO cache_settings \
+    (id, previews, recursive_folders) VALUES (1, $1, $2) ON CONFLICT (id) DO UPDATE SET \
+    previews = EXCLUDED.previews, recursive_folders = EXCLUDED.recursive_folders";
 
 /// Errors returned by the settings database.
 #[derive(Debug)]
@@ -72,6 +79,7 @@ impl Database {
 
     fn from_inner(inner: StoolapDatabase) -> Result<Self, DatabaseError> {
         inner.execute(CREATE_SETTINGS, ())?;
+        inner.execute(CREATE_CACHE_SETTINGS, ())?;
         Ok(Self { inner })
     }
 
@@ -94,6 +102,43 @@ impl Database {
     pub fn save_language(&self, language: LanguagePreference) -> Result<(), DatabaseError> {
         self.inner.execute(SAVE_LANGUAGE, (language.as_str(),))?;
         Ok(())
+    }
+
+    /// Loads whether preview caching is enabled, defaulting to `true`.
+    pub fn load_cache_previews(&self) -> Result<bool, DatabaseError> {
+        Ok(self.load_cache_row()?.is_none_or(|(previews, _)| previews))
+    }
+
+    /// Loads whether recursive preview caching is enabled, defaulting to `false`.
+    pub fn load_cache_recursive(&self) -> Result<bool, DatabaseError> {
+        Ok(self
+            .load_cache_row()?
+            .is_some_and(|(_, recursive)| recursive))
+    }
+
+    /// Stores both preview cache switches in the dedicated cache settings table.
+    pub fn save_cache_settings(
+        &self,
+        previews: bool,
+        recursive: bool,
+    ) -> Result<(), DatabaseError> {
+        self.inner
+            .execute(SAVE_CACHE_SETTINGS, (previews, recursive))?;
+        Ok(())
+    }
+
+    fn load_cache_row(&self) -> Result<Option<(bool, bool)>, DatabaseError> {
+        let mut rows = self.inner.query(SELECT_CACHE_SETTINGS, ())?;
+        let Some(row) = rows.next() else {
+            return Ok(None);
+        };
+        let row = row?;
+        let previews = row.get_value(0).and_then(Value::as_boolean).unwrap_or(true);
+        let recursive = row
+            .get_value(1)
+            .and_then(Value::as_boolean)
+            .unwrap_or(false);
+        Ok(Some((previews, recursive)))
     }
 
     /// Closes the database and releases its file lock.
@@ -168,6 +213,53 @@ mod tests {
             reopened.load_language().unwrap(),
             LanguagePreference::Russian
         );
+    }
+
+    #[test]
+    fn cache_settings_default_enabled_previews_without_recursion() {
+        let db = Database::open_in_memory().unwrap();
+        assert!(db.load_cache_previews().unwrap());
+        assert!(!db.load_cache_recursive().unwrap());
+    }
+
+    #[test]
+    fn saves_and_upserts_cache_settings_across_reopen() {
+        let dir = TempDir::new("cache-settings");
+        let path = dir.path.join("database");
+
+        let db = Database::open(&path).unwrap();
+        db.save_cache_settings(false, true).unwrap();
+        assert!(!db.load_cache_previews().unwrap());
+        assert!(db.load_cache_recursive().unwrap());
+        db.save_cache_settings(true, true).unwrap();
+        assert!(db.load_cache_previews().unwrap());
+        assert!(db.load_cache_recursive().unwrap());
+        db.close().unwrap();
+        drop(db);
+
+        let reopened = Database::open(&path).unwrap();
+        assert!(reopened.load_cache_previews().unwrap());
+        assert!(reopened.load_cache_recursive().unwrap());
+    }
+
+    #[test]
+    fn opening_an_older_database_adds_cache_settings_and_keeps_language() {
+        let dir = TempDir::new("old-schema");
+        let path = dir.path.join("database");
+        let dsn = format!("file://{}", path.to_str().unwrap());
+        let raw = StoolapDatabase::open(&dsn).unwrap();
+        raw.execute(CREATE_SETTINGS, ()).unwrap();
+        raw.execute(
+            "INSERT INTO settings (id, language) VALUES (1, $1)",
+            ("ru",),
+        )
+        .unwrap();
+        raw.close().unwrap();
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.load_language().unwrap(), LanguagePreference::Russian);
+        assert!(db.load_cache_previews().unwrap());
+        assert!(!db.load_cache_recursive().unwrap());
     }
 
     #[test]

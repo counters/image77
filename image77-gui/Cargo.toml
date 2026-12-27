@@ -15,5 +15,6 @@ path = "src/main.rs"
 
 [dependencies]
 image77-core.workspace = true
+image77-preview.workspace = true
 image77-storage.workspace = true
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
