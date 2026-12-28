@@ -51,4 +51,4 @@ rune inspect --socket /tmp/image77/app.sock snap target/live.png
 
 Headless frames run faster than wall clock, so snapshots may show pending "Loading…" tiles; on a
 live window re-run `call tree` until no "Loading…" text remains before `snap`. Full command
-reference and caveats (scroll direction, `FileDialog` replay limits, pin-mismatch warnings).
+reference and caveats (scroll direction, `FileDialog` replay limits, pin-mismatch warnings): Rune (anomalyco/rune).
