@@ -17,11 +17,11 @@ pub(crate) fn toggle_search_ai(state: &mut State) {
 
 /// Saves indexing consent and starts indexing the open root when a service is attached.
 pub(crate) fn enable_indexing(state: &mut State) {
-    let Some(database) = state.database.clone() else {
+    let Some(database) = state.database.as_ref() else {
         state.session.search_error = Some("Cannot enable indexing: database is unavailable".into());
         return;
     };
-    if let Err(error) = state.session.enable_indexing(&database) {
+    if let Err(error) = state.session.enable_indexing(database) {
         state.session.search_error = Some(error);
     }
 }
@@ -35,11 +35,11 @@ pub(crate) fn decline_indexing(state: &mut State) {
 pub(crate) fn submit_search(state: &mut State, _tx: &mut Tx) {
     state.session.search_form.make = state.search_make.text.clone();
     state.session.search_form.model = state.search_model.text.clone();
-    let Some(database) = state.database.clone() else {
+    let Some(database) = state.database.as_ref() else {
         state.session.search_error = Some("Cannot search: database is unavailable".into());
         return;
     };
-    let _ = state.session.submit_search(&database);
+    let _ = state.session.submit_search(database);
 }
 
 #[cfg(test)]

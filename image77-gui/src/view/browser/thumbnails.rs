@@ -92,7 +92,7 @@ fn thumbnail_grid(count: usize, t: &tok::Theme, accent: rune::Color, scale: f32)
                     count,
                     (CELL_W, CELL_H),
                     |s: &State, i| match s.current_file_key(i) {
-                        Some(key) => Cow::Borrowed(key),
+                        Some(key) => Cow::Borrowed(key.as_ref()),
                         None => Cow::Owned(format!("file-{i}")),
                     },
                     move |s: &State, i| thumbnail_cell(s, i, &theme, accent, scale),

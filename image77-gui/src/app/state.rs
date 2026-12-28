@@ -186,7 +186,7 @@ impl State {
     }
 
     /// Returns the cached widget key for `index` in the currently displayed collection.
-    pub(crate) fn current_file_key(&self, index: usize) -> Option<&str> {
+    pub(crate) fn current_file_key(&self, index: usize) -> Option<&Rc<str>> {
         self.session.browser.current_file_key(index)
     }
 

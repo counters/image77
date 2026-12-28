@@ -158,17 +158,11 @@ impl Browser {
     }
 
     /// Returns the cached widget key for `index` in the displayed collection.
-    pub fn current_file_key(&self, index: usize) -> Option<&str> {
+    pub fn current_file_key(&self, index: usize) -> Option<&Rc<str>> {
         if self.search_visible {
-            return self
-                .search_results
-                .as_ref()?
-                .file_key_at(index)
-                .map(|key| key.as_ref());
+            return self.search_results.as_ref()?.file_key_at(index);
         }
-        self.loaded_node()?
-            .file_key_at(index)
-            .map(|key| key.as_ref())
+        self.loaded_node()?.file_key_at(index)
     }
 
     /// Returns the shared path for `index` in the displayed collection.

@@ -193,14 +193,6 @@ fn refresh_previews(state: &mut State) -> bool {
             .preview_source_sizes
             .retain(|path, _| image_paths.contains(path.as_path()));
 
-        let directory = match &display_key {
-            DisplayKey::Folder(path) => Some(Arc::clone(path)),
-            DisplayKey::Search(_) => state
-                .session
-                .browser
-                .tree()
-                .map(|tree| Arc::from(tree.root_path())),
-        };
         let mut cache_files = Vec::new();
         for file in files.iter().filter(|file| file.kind == FileKind::Image) {
             if state.previews.contains_key(&file.path) {
@@ -233,7 +225,14 @@ fn refresh_previews(state: &mut State) -> bool {
         }
         if !cache_files.is_empty()
             && let Some(service) = state.preview_cache.as_ref()
-            && let Some(directory) = directory
+            && let Some(directory) = (match &display_key {
+                DisplayKey::Folder(path) => Some(Arc::clone(path)),
+                DisplayKey::Search(_) => state
+                    .session
+                    .browser
+                    .tree()
+                    .map(|tree| Arc::clone(tree.root_node().shared_path())),
+            })
             && !service.request_visible(directory, cache_files)
         {
             for file in files.iter().filter(|file| file.kind == FileKind::Image) {

@@ -64,7 +64,7 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
 
     let make = text_input(&s.search_make, type_::BODY.lh(22.0))
         .key("search-make")
-        .label("Camera make")
+        .label_static("Camera make")
         .single_line()
         .w_full()
         .color(t.text)
@@ -73,7 +73,7 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
         .on_submit(submit_search);
     let model = text_input(&s.search_model, type_::BODY.lh(22.0))
         .key("search-model")
-        .label("Camera model")
+        .label_static("Camera model")
         .single_line()
         .w_full()
         .color(t.text)
