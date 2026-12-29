@@ -31,6 +31,7 @@ mod container;
 mod exif;
 mod metadata;
 mod parse;
+mod range;
 
 pub use metadata::{
     Aperture, ExifAiGenData, ExifData, ExifDate, ExifPhotoData, ExposureBias, ExposureProgram,
@@ -38,3 +39,4 @@ pub use metadata::{
     WhiteBalance,
 };
 pub use parse::parse;
+pub use range::{RangeSource, parse_ranges};

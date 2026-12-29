@@ -18,6 +18,8 @@ pub struct ExifPhotoData<'a> {
     pub lens_model: Option<Cow<'a, str>>,
     /// Capture date and time.
     pub date_taken: Option<ExifDate>,
+    /// Offset of the recorded local capture time from UTC, in minutes east of UTC.
+    pub taken_utc_offset_minutes: Option<i16>,
     /// Shutter speed.
     pub exposure_time: Option<ExposureTime>,
     /// Lens aperture.
@@ -87,6 +89,7 @@ impl ExifPhotoData<'_> {
             model: self.model.map(owned_cow),
             lens_model: self.lens_model.map(owned_cow),
             date_taken: self.date_taken,
+            taken_utc_offset_minutes: self.taken_utc_offset_minutes,
             exposure_time: self.exposure_time,
             f_number: self.f_number,
             iso: self.iso,
@@ -121,6 +124,9 @@ impl<'a> ExifPhotoData<'a> {
         }
         if self.date_taken.is_none() {
             self.date_taken = fallback.date_taken;
+        }
+        if self.taken_utc_offset_minutes.is_none() {
+            self.taken_utc_offset_minutes = fallback.taken_utc_offset_minutes;
         }
         if self.exposure_time.is_none() {
             self.exposure_time = fallback.exposure_time;

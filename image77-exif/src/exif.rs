@@ -81,6 +81,7 @@ fn parse_ifd<'a>(
 struct Parser<'a> {
     photo: ExifPhotoData<'a>,
     date_priority: u8,
+    offset_priority: u8,
 }
 
 impl<'a> Parser<'a> {
@@ -124,6 +125,9 @@ impl<'a> Parser<'a> {
                 self.photo.iso = entry.unsigned().filter(|&value| value > 0);
             }
             0x9003 => self.set_date(entry.value, 2),
+            0x9010 => self.set_offset(entry.value, 1),
+            0x9011 => self.set_offset(entry.value, 3),
+            0x9012 => self.set_offset(entry.value, 2),
             0x9204 => {
                 self.photo.exposure_bias = entry
                     .signed_rational()
@@ -149,6 +153,20 @@ impl<'a> Parser<'a> {
             0xA434 => self.photo.lens_model = text(entry.value),
             _ => {}
         }
+    }
+
+    fn set_offset(&mut self, value: &'a [u8], priority: u8) {
+        if priority <= self.offset_priority {
+            return;
+        }
+        let Some(text) = text(value) else {
+            return;
+        };
+        let Some(offset) = parse_utc_offset(&text) else {
+            return;
+        };
+        self.photo.taken_utc_offset_minutes = Some(offset);
+        self.offset_priority = priority;
     }
 
     fn set_date(&mut self, value: &'a [u8], priority: u8) {
@@ -182,4 +200,29 @@ fn text(value: &[u8]) -> Option<Cow<'_, str>> {
             bytes.iter().map(|&byte| char::from(byte)).collect(),
         )),
     }
+}
+
+/// Parses an EXIF `OffsetTime*` value (`±HH:MM`) into signed minutes east of UTC.
+fn parse_utc_offset(text: &str) -> Option<i16> {
+    let bytes = text.trim_ascii().as_bytes();
+    if bytes.len() != 6 || bytes[3] != b':' {
+        return None;
+    }
+    let sign = match bytes[0] {
+        b'+' => 1i16,
+        b'-' => -1i16,
+        _ => return None,
+    };
+    let digits = |slice: &[u8]| -> Option<i16> {
+        slice.iter().try_fold(0i16, |value, &byte| {
+            byte.is_ascii_digit()
+                .then_some(value * 10 + i16::from(byte - b'0'))
+        })
+    };
+    let hours = digits(&bytes[1..3])?;
+    let minutes = digits(&bytes[4..6])?;
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(sign * (hours * 60 + minutes))
 }

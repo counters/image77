@@ -90,6 +90,27 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Loads persisted settings from storage, converting raw values to domain types.
+    pub fn load(
+        database: &image77_storage::Database,
+    ) -> Result<Self, image77_storage::DatabaseError> {
+        let language = LanguagePreference::parse(&database.load_language_code()?)
+            .unwrap_or(LanguagePreference::System);
+        Ok(Self {
+            language,
+            cache_previews: database.load_cache_previews()?,
+            cache_recursive: database.load_cache_recursive()?,
+        })
+    }
+
+    /// Saves the language preference through the raw storage API.
+    pub fn save_language(
+        database: &image77_storage::Database,
+        preference: LanguagePreference,
+    ) -> Result<(), image77_storage::DatabaseError> {
+        database.save_language_code(preference.as_str())
+    }
+
     /// Returns whether recursive cache preparation is active.
     ///
     /// Recursive preparation is always subordinate to the master preview cache switch.

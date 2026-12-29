@@ -2,15 +2,17 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use image77_core::browser::DisplayKey;
 use image77_core::directory::{self, ImageFile};
 use image77_core::exif::ExifData as MetadataData;
 use image77_core::session::Session;
-use image77_core::tree::{LoadState, Node, Tree};
+use image77_core::tree::{LoadState, Tree};
 use image77_storage::Database;
-use rune::{Image, ImageCache, ImageLimits, TextStr, Waker};
+use rune::{Image, ImageCache, ImageLimits, TextEdit, TextStr, Waker};
 
 /// Viewer toolbar height in logical points.
 pub(crate) const VIEWER_TOOLBAR_H: f32 = 50.0;
@@ -74,6 +76,10 @@ pub(crate) struct ExifRow {
 pub struct State {
     /// Frontend-independent browser, viewer, and settings state.
     pub session: Session,
+    /// Editable camera make filter for the EXIF search form.
+    pub search_make: TextEdit,
+    /// Editable camera model filter for the EXIF search form.
+    pub search_model: TextEdit,
     /// Whether a folder picker is currently pending.
     pub picking: bool,
     /// Small decoded preview used by the status bar for the selected file.
@@ -83,8 +89,8 @@ pub struct State {
     pub(super) selected_image_size: Option<[u32; 2]>,
     /// Retained thumbnail previews for the image files of the current folder.
     pub previews: HashMap<PathBuf, PreviewEntry>,
-    /// Directory whose image files are currently synced into `previews`.
-    pub(super) previews_synced: Option<Arc<Path>>,
+    /// Identity of the file collection currently synced into `previews`.
+    pub(super) previews_synced: Option<DisplayKey>,
     /// Original upright source dimensions of cached previews in the current folder.
     pub(super) preview_source_sizes: HashMap<PathBuf, [u32; 2]>,
     /// Configured preview cache root, when one is active for this state.
@@ -123,6 +129,8 @@ impl Default for State {
         let waker: Waker = Arc::new(|| {});
         Self {
             session: Session::default(),
+            search_make: TextEdit::default(),
+            search_model: TextEdit::default(),
             picking: false,
             selected_image: None,
             selected_image_ready: true,
@@ -172,19 +180,24 @@ impl State {
         self.session.browser.tree()
     }
 
-    /// Returns the node of the currently selected directory, when present.
-    pub(crate) fn current_node(&self) -> Option<&Node> {
-        self.session.browser.current_node()
-    }
-
     /// Returns the files of the currently selected directory once loaded.
     pub fn current_files(&self) -> Option<&[ImageFile]> {
         self.session.browser.current_files()
     }
 
-    /// Returns the cached widget key for `index` in the currently loaded directory.
-    pub(crate) fn current_file_key(&self, index: usize) -> Option<&str> {
+    /// Returns the cached widget key for `index` in the currently displayed collection.
+    pub(crate) fn current_file_key(&self, index: usize) -> Option<&Rc<str>> {
         self.session.browser.current_file_key(index)
+    }
+
+    /// Returns the shared path for `index` in the currently displayed collection.
+    pub(crate) fn current_file_path(&self, index: usize) -> Option<Arc<Path>> {
+        self.session.browser.current_file_path(index)
+    }
+
+    /// Returns the cached display name for `index` in the currently displayed collection.
+    pub(crate) fn current_file_name(&self, index: usize) -> Option<Rc<str>> {
+        self.session.browser.current_file_name(index)
     }
 
     /// Returns the loading state of the currently selected directory.

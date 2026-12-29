@@ -4,9 +4,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::browser::Browser;
+use image77_storage::Database;
+
+use crate::browser::{Browser, SidebarTab};
 use crate::directory::{FileKind, FolderContents, ImageFile, may_animate};
 use crate::exif::ExifData;
+use crate::index::{IndexService, IndexStatus, Wake};
+use crate::search::{self, SearchForm};
 use crate::settings::Settings;
 use crate::tree::Tree;
 use crate::viewer::{ExifState, Viewer};
@@ -64,6 +68,29 @@ enum ViewerDirection {
     Next,
 }
 
+/// How the opened top-level folder relates to the stored indexing roots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum IndexCoverage {
+    /// No stored root covers the opened folder.
+    #[default]
+    Uncovered,
+    /// The opened folder is inside a stored root, but is not the root itself.
+    Nested,
+    /// The opened folder is an exact stored root.
+    Exact,
+}
+
+fn lookup_coverage(database: Option<&Database>, path: &Path) -> IndexCoverage {
+    let Some(database) = database else {
+        return IndexCoverage::Uncovered;
+    };
+    match database.covering_index_root(&path.to_string_lossy()) {
+        Ok(Some(root)) if root.relative_prefix.is_empty() => IndexCoverage::Exact,
+        Ok(Some(_)) => IndexCoverage::Nested,
+        Ok(None) | Err(_) => IndexCoverage::Uncovered,
+    }
+}
+
 /// Application session combining the folder browser, viewer, and settings.
 pub struct Session {
     /// Folder-browser state.
@@ -72,6 +99,15 @@ pub struct Session {
     pub viewer: Option<Viewer>,
     /// Persisted user settings loaded at startup.
     pub settings: Settings,
+    /// Which sidebar tab is active.
+    pub sidebar_tab: SidebarTab,
+    /// Current search form values.
+    pub search_form: SearchForm,
+    /// Last search error, if any.
+    pub search_error: Option<String>,
+    database: Option<Database>,
+    index_coverage: IndexCoverage,
+    index: Option<IndexService>,
     next_request: u64,
 }
 
@@ -81,23 +117,43 @@ impl Default for Session {
             browser: Browser::default(),
             viewer: None,
             settings: Settings::default(),
+            sidebar_tab: SidebarTab::Tree,
+            search_form: SearchForm::default(),
+            search_error: None,
+            database: None,
+            index_coverage: IndexCoverage::Uncovered,
+            index: None,
             next_request: 1,
         }
     }
 }
 
 impl Session {
-    /// Activates a newly chosen root folder and resets browser and viewer state.
+    /// Activates a newly chosen root folder, cancelling older indexing and resetting browser and
+    /// viewer state.
     pub fn choose_folder(&mut self, path: PathBuf) -> Option<LoadRequest> {
+        if let Some(index) = self.index.as_mut() {
+            index.cancel();
+        }
+        let coverage = lookup_coverage(self.database.as_ref(), &path);
         let tree = Tree::new(path);
+        let root_path = Arc::clone(tree.root_node().shared_path());
         self.browser.selected = Some(tree.root_path().to_path_buf());
         self.browser.error = None;
         self.browser.selected_file = None;
         self.browser.selected_file_index = None;
         self.browser.hovered_file = None;
+        self.browser.clear_search_results();
+        self.sidebar_tab = SidebarTab::Tree;
+        self.search_error = None;
         self.viewer = None;
-        let root_path = Arc::clone(tree.root_node().shared_path());
         self.browser.tree = Some(tree);
+        self.index_coverage = coverage;
+        if coverage == IndexCoverage::Exact
+            && let Some(index) = self.index.as_mut()
+        {
+            index.start(root_path.as_ref());
+        }
         self.start_load(root_path)
     }
 
@@ -174,14 +230,13 @@ impl Session {
             let index = files.iter().position(|file| file.path.as_path() == path)?;
             (index, files[index].clone())
         };
-        let node = self.browser.current_node();
-        let shared_path = node
-            .and_then(|node| node.file_path_at(file_index))
-            .cloned()
+        let shared_path = self
+            .browser
+            .current_file_path(file_index)
             .unwrap_or_else(|| Arc::from(path));
-        let name_shared = node
-            .and_then(|node| node.file_name_at(file_index))
-            .cloned()
+        let name_shared = self
+            .browser
+            .current_file_name(file_index)
             .unwrap_or_else(|| Rc::from(file.name.as_str()));
         let is_image = file.kind == FileKind::Image;
         self.browser.selected_file = Some(path.to_path_buf());
@@ -380,6 +435,130 @@ impl Session {
     /// Returns the currently selected file in the loaded directory, if any.
     pub fn selected_file_entry(&self) -> Option<&ImageFile> {
         self.browser.selected_file_entry()
+    }
+
+    /// Switches the sidebar tab and shows or hides search results in the grid.
+    pub fn set_sidebar_tab(&mut self, tab: SidebarTab) {
+        if self.sidebar_tab == tab {
+            return;
+        }
+        self.sidebar_tab = tab;
+        self.browser.show_search_results(tab == SidebarTab::Search);
+        self.browser.selected_file = None;
+        self.browser.selected_file_index = None;
+        self.browser.hovered_file = None;
+    }
+
+    /// Returns whether the consent prompt for indexing the opened folder should be shown.
+    pub fn search_prompt_visible(&self) -> bool {
+        self.sidebar_tab == SidebarTab::Search
+            && self.browser.tree().is_some()
+            && self.index_coverage == IndexCoverage::Uncovered
+    }
+
+    /// Returns whether the search form should be shown.
+    pub fn search_form_visible(&self) -> bool {
+        self.sidebar_tab == SidebarTab::Search
+            && self.browser.tree().is_some()
+            && self.index_coverage != IndexCoverage::Uncovered
+    }
+
+    /// Attaches the indexing service used for background recursive indexing.
+    pub fn attach_index(&mut self, database: &Database, wake: Wake) {
+        self.database = Some(database.clone());
+        if let Some(index) = self.index.take() {
+            drop(index);
+        }
+        let mut service = IndexService::new(database.clone(), wake);
+        if let Some(root) = self
+            .browser
+            .tree()
+            .map(|tree| tree.root_path().to_path_buf())
+        {
+            let coverage = lookup_coverage(Some(database), &root);
+            self.index_coverage = coverage;
+            if coverage == IndexCoverage::Exact {
+                service.start(&root);
+            }
+        }
+        self.index = Some(service);
+    }
+
+    /// Adds the opened folder to the indexing roots and starts incremental indexing.
+    pub fn enable_indexing(&mut self, database: &Database) -> Result<(), String> {
+        let Some(root) = self
+            .browser
+            .tree()
+            .map(|tree| tree.root_path().to_path_buf())
+        else {
+            let message = "No folder is open".to_string();
+            self.search_error = Some(message.clone());
+            return Err(message);
+        };
+        if let Some(index) = self.index.as_mut() {
+            index.cancel();
+        }
+        self.database = Some(database.clone());
+        let root_text = root.to_string_lossy().into_owned();
+        database
+            .add_index_root(&root_text)
+            .map_err(|error| error.to_string())?;
+        self.index_coverage = IndexCoverage::Exact;
+        self.search_error = None;
+        if let Some(index) = self.index.as_mut() {
+            index.start(&root);
+        }
+        Ok(())
+    }
+
+    /// Declines indexing consent and returns to the Tree tab.
+    pub fn decline_indexing(&mut self) {
+        self.set_sidebar_tab(SidebarTab::Tree);
+    }
+
+    /// Runs the current search form against `database` within the open folder.
+    pub fn submit_search(&mut self, database: &Database) -> Result<(), String> {
+        let Some(scope) = self
+            .browser
+            .tree()
+            .map(|tree| tree.root_path().to_path_buf())
+        else {
+            let message = "No folder is open".to_string();
+            self.search_error = Some(message.clone());
+            return Err(message);
+        };
+        let query = self.search_form.query();
+        if query.is_empty() {
+            self.browser.set_search_results(Vec::new());
+            self.search_error = None;
+            self.viewer = None;
+            return Ok(());
+        }
+        match search::execute(database, &scope, &query) {
+            Ok(results) => {
+                self.browser.set_search_results(results.files);
+                self.search_error = None;
+                self.viewer = None;
+                Ok(())
+            }
+            Err(error) => {
+                self.browser.clear_search_results();
+                self.sidebar_tab = SidebarTab::Search;
+                self.browser.show_search_results(true);
+                self.search_error = Some(error.clone());
+                Err(error)
+            }
+        }
+    }
+
+    /// Polls background indexing events, returning whether status changed.
+    pub fn poll_index(&mut self) -> bool {
+        self.index.as_mut().is_some_and(IndexService::poll)
+    }
+
+    /// Returns the current indexing status, when the service is attached.
+    pub fn index_status(&self) -> Option<&IndexStatus> {
+        self.index.as_ref().map(IndexService::status)
     }
 }
 
@@ -585,5 +764,251 @@ mod tests {
         session.close_viewer();
         assert!(session.viewer.is_none());
         assert_eq!(session.viewer_navigation(), (false, false));
+    }
+
+    struct TempFolder {
+        path: PathBuf,
+    }
+
+    impl TempFolder {
+        fn new(test: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "image77-session-{test}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn indexed_file(relative: &str, make: &str) -> image77_storage::IndexedFile {
+        image77_storage::IndexedFile {
+            path: relative.into(),
+            name: relative.rsplit('/').next().unwrap_or(relative).into(),
+            kind: image77_storage::INDEX_KIND_IMAGE,
+            size: 10,
+            modified_ns: Some(1_700_000_000_000_000_000),
+            make: Some(make.into()),
+            model: Some("EOS R5".into()),
+            taken_at: None,
+            taken_utc_offset_minutes: None,
+            ai_generated: false,
+            status: image77_storage::INDEX_STATUS_INDEXED,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn coverage_controls_search_prompt_and_starts_indexing_only_for_exact_root() {
+        let folder = TempFolder::new("coverage");
+        let root = folder.path.join("photos");
+        let nested = root.join("trip");
+        let uncovered = folder.path.join("other");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir_all(&uncovered).unwrap();
+        let database = Database::open_in_memory().unwrap();
+        database.add_index_root(&root.to_string_lossy()).unwrap();
+
+        let mut session = Session::default();
+        session.attach_index(&database, Arc::new(|| {}));
+        session.choose_folder(nested.clone());
+        session.set_sidebar_tab(SidebarTab::Search);
+        assert!(!session.search_prompt_visible());
+        assert!(session.search_form_visible());
+        assert_eq!(
+            session.index_status().map(|status| &status.phase),
+            Some(&crate::index::IndexPhase::Idle)
+        );
+
+        session.choose_folder(root.clone());
+        session.set_sidebar_tab(SidebarTab::Search);
+        assert!(!session.search_prompt_visible());
+        assert!(session.search_form_visible());
+        assert_eq!(
+            session.index_status().map(|status| &status.phase),
+            Some(&crate::index::IndexPhase::Running)
+        );
+
+        session.choose_folder(uncovered.clone());
+        assert_eq!(session.sidebar_tab, SidebarTab::Tree);
+        assert_eq!(
+            session.index_status().map(|status| &status.phase),
+            Some(&crate::index::IndexPhase::Idle)
+        );
+        session.set_sidebar_tab(SidebarTab::Search);
+        assert!(session.search_prompt_visible());
+        assert!(!session.search_form_visible());
+
+        session.decline_indexing();
+        assert_eq!(session.sidebar_tab, SidebarTab::Tree);
+        assert!(
+            database
+                .covering_index_root(&uncovered.to_string_lossy())
+                .unwrap()
+                .is_none()
+        );
+
+        session.set_sidebar_tab(SidebarTab::Search);
+        session.enable_indexing(&database).unwrap();
+        assert!(session.search_form_visible());
+        assert!(!session.search_prompt_visible());
+        assert_eq!(
+            session.index_status().map(|status| &status.phase),
+            Some(&crate::index::IndexPhase::Running)
+        );
+        assert_eq!(
+            database
+                .covering_index_root(&uncovered.to_string_lossy())
+                .unwrap()
+                .unwrap()
+                .relative_prefix,
+            ""
+        );
+    }
+
+    #[test]
+    fn consent_imports_nested_roots_into_the_opened_parent() {
+        let folder = TempFolder::new("import");
+        let parent = folder.path.join("photos");
+        let child = parent.join("trip");
+        std::fs::create_dir_all(&child).unwrap();
+        let database = Database::open_in_memory().unwrap();
+        database.add_index_root(&child.to_string_lossy()).unwrap();
+        let mut session = Session::default();
+        session.attach_index(&database, Arc::new(|| {}));
+        session.choose_folder(parent.clone());
+        session.set_sidebar_tab(SidebarTab::Search);
+        assert!(session.search_prompt_visible());
+
+        session.enable_indexing(&database).unwrap();
+
+        let parent_root = database
+            .covering_index_root(&parent.to_string_lossy())
+            .unwrap()
+            .unwrap();
+        let child_covered = database
+            .covering_index_root(&child.to_string_lossy())
+            .unwrap()
+            .unwrap();
+        assert_eq!(parent_root.relative_prefix, "");
+        assert_eq!(parent_root.root_id, child_covered.root_id);
+        assert_eq!(child_covered.relative_prefix, "trip");
+        assert!(session.search_form_visible());
+    }
+
+    #[test]
+    fn search_is_scoped_to_the_open_folder_and_skips_empty_criteria() {
+        let folder = TempFolder::new("search-scope");
+        let parent = folder.path.join("photos");
+        let child = parent.join("trip");
+        std::fs::create_dir_all(&child).unwrap();
+        let database = Database::open_in_memory().unwrap();
+        let root_id = database.add_index_root(&parent.to_string_lossy()).unwrap();
+        for relative in ["a.jpg", "trip/b.jpg", "trip/nested/c.jpg", "other.jpg"] {
+            database
+                .upsert_indexed_file(root_id, &indexed_file(relative, "Canon"))
+                .unwrap();
+        }
+        let mut session = Session::default();
+        session.attach_index(&database, Arc::new(|| {}));
+        session.choose_folder(child.clone());
+        session.set_sidebar_tab(SidebarTab::Search);
+        assert!(session.search_form_visible());
+
+        session.search_form.make = " canon ".into();
+        session.submit_search(&database).unwrap();
+        let paths: Vec<PathBuf> = session
+            .browser
+            .current_files()
+            .unwrap()
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![child.join("b.jpg"), child.join("nested").join("c.jpg"),]
+        );
+
+        session.search_form = SearchForm::default();
+        session.submit_search(&database).unwrap();
+        assert!(session.browser.current_files().unwrap().is_empty());
+    }
+
+    #[test]
+    fn changing_folder_cancels_and_waits_for_the_previous_worker() {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::mpsc;
+
+        let folder = TempFolder::new("cancel");
+        let first_root = folder.path.join("first");
+        let second_root = folder.path.join("second");
+        std::fs::create_dir_all(&first_root).unwrap();
+        std::fs::create_dir_all(&second_root).unwrap();
+        for name in ["a.png", "b.png", "c.png"] {
+            std::fs::write(first_root.join(name), b"x").unwrap();
+        }
+        let database = Database::open_in_memory().unwrap();
+        database
+            .add_index_root(&first_root.to_string_lossy())
+            .unwrap();
+
+        let (blocked_tx, blocked_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let release_rx = Mutex::new(release_rx);
+        let first_wake = AtomicBool::new(true);
+        let wake: Wake = Arc::new(move || {
+            if first_wake.swap(false, Ordering::AcqRel) {
+                let _ = blocked_tx.send(());
+                let _ = release_rx.lock().unwrap().recv();
+            }
+        });
+
+        let mut session = Session::default();
+        session.attach_index(&database, wake);
+        session.choose_folder(first_root.clone());
+        blocked_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+
+        let released = Arc::new(AtomicBool::new(false));
+        let release_thread = {
+            let released = Arc::clone(&released);
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                released.store(true, Ordering::Release);
+                let _ = release_tx.send(());
+            })
+        };
+        session.choose_folder(second_root.clone());
+        release_thread.join().unwrap();
+        assert!(released.load(Ordering::Acquire));
+        assert_eq!(
+            session.index_status().map(|status| &status.phase),
+            Some(&crate::index::IndexPhase::Idle)
+        );
+        let root_id = database
+            .covering_index_root(&first_root.to_string_lossy())
+            .unwrap()
+            .unwrap()
+            .root_id;
+        assert_eq!(database.indexed_file_meta(root_id).unwrap().len(), 1);
+        assert!(
+            database
+                .covering_index_root(&second_root.to_string_lossy())
+                .unwrap()
+                .is_none()
+        );
     }
 }

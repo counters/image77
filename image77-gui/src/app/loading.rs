@@ -1,9 +1,10 @@
 //! Background folder and EXIF I/O and Rune preview handle synchronization.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use image77_core::browser::DisplayKey;
 use image77_core::directory::{self, FileKind};
 use image77_core::session::LoadRequest;
 use image77_core::viewer::ExifState;
@@ -41,6 +42,7 @@ pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
         }
     }
     changed |= refresh_previews(state);
+    changed |= state.session.poll_index();
     let selected_ready = state
         .selected_image
         .as_ref()
@@ -162,45 +164,46 @@ fn current_image_stamp(state: &State, path: &Path) -> Option<FileStamp> {
     file_stamp(file.modified, file.size)
 }
 
-/// Retains thumbnail previews for the image files of the current folder
+/// Retains thumbnail previews for the image files of the current collection
 /// and reports when any preview becomes ready or fails.
 fn refresh_previews(state: &mut State) -> bool {
-    let State {
-        session,
-        previews,
-        previews_synced,
-        preview_source_sizes,
-        preview_cache,
-        preview_recursive_root,
-        cache,
-        ..
-    } = state;
-    let Some(node) = session.browser.loaded_node() else {
-        let cleared = !previews.is_empty()
-            || !preview_source_sizes.is_empty()
-            || session.browser.hovered_file().is_some();
-        previews.clear();
-        preview_source_sizes.clear();
-        session.browser.clear_hover();
-        *previews_synced = None;
+    let Some(display_key) = state.session.browser.display_key() else {
+        let cleared = !state.previews.is_empty()
+            || !state.preview_source_sizes.is_empty()
+            || state.session.browser.hovered_file().is_some();
+        state.previews.clear();
+        state.preview_source_sizes.clear();
+        state.session.browser.clear_hover();
+        state.previews_synced = None;
         return cleared;
     };
+
     let mut changed = false;
-    if previews_synced.as_deref() != Some(node.shared_path().as_ref()) {
-        let files = node.files.as_slice();
+    if state.previews_synced.as_ref() != Some(&display_key) {
+        let files = state
+            .session
+            .browser
+            .current_files()
+            .unwrap_or(&[])
+            .to_vec();
         let image_paths: HashSet<&Path> = files
             .iter()
             .filter(|file| file.kind == FileKind::Image)
             .map(|file| file.path.as_path())
             .collect();
-        previews.retain(|path, _| image_paths.contains(path.as_path()));
-        preview_source_sizes.retain(|path, _| image_paths.contains(path.as_path()));
+        state
+            .previews
+            .retain(|path, _| image_paths.contains(path.as_path()));
+        state
+            .preview_source_sizes
+            .retain(|path, _| image_paths.contains(path.as_path()));
+
         let mut cache_files = Vec::new();
         for file in files.iter().filter(|file| file.kind == FileKind::Image) {
-            if previews.contains_key(&file.path) {
+            if state.previews.contains_key(&file.path) {
                 continue;
             }
-            if preview_cache.is_some()
+            if state.preview_cache.is_some()
                 && !cache::is_svg_path(&file.path)
                 && let Some(stamp) = file_stamp(file.modified, file.size)
             {
@@ -211,8 +214,10 @@ fn refresh_previews(state: &mut State) -> bool {
                 });
             } else {
                 let image =
-                    cache.file_resized(&file.path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
-                previews.insert(
+                    state
+                        .cache
+                        .file_resized(&file.path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
+                state.previews.insert(
                     file.path.clone(),
                     PreviewEntry {
                         image,
@@ -223,45 +228,64 @@ fn refresh_previews(state: &mut State) -> bool {
                 );
             }
         }
+
+        let mut accepted = HashSet::new();
         if !cache_files.is_empty()
-            && let Some(service) = preview_cache.as_ref()
-            && !service.request_visible(Arc::clone(node.shared_path()), cache_files)
+            && let Some(service) = state.preview_cache.as_ref()
         {
-            for file in files.iter().filter(|file| file.kind == FileKind::Image) {
-                if previews.contains_key(&file.path) {
-                    continue;
+            match &display_key {
+                DisplayKey::Folder(directory) => {
+                    let paths: Vec<PathBuf> =
+                        cache_files.iter().map(|file| file.path.clone()).collect();
+                    if service.request_visible(Arc::clone(directory), cache_files) {
+                        accepted.extend(paths);
+                    }
                 }
-                let image =
-                    cache.file_resized(&file.path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
-                previews.insert(
-                    file.path.clone(),
-                    PreviewEntry {
-                        image,
-                        done: false,
-                        animation: None,
-                        animation_done: false,
-                    },
-                );
+                DisplayKey::Search(_) => {
+                    accepted = service.request_search(cache_files);
+                }
             }
         }
-        *previews_synced = Some(Arc::clone(node.shared_path()));
-        if let Some(service) = preview_cache.as_ref()
-            && session.settings.recursive_cache_active()
-            && let Some(root) = session.browser.selected.clone()
-            && preview_recursive_root.as_deref() != Some(root.as_path())
+        for file in files.iter().filter(|file| file.kind == FileKind::Image) {
+            if state.previews.contains_key(&file.path) || accepted.contains(&file.path) {
+                continue;
+            }
+            let image =
+                state
+                    .cache
+                    .file_resized(&file.path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
+            state.previews.insert(
+                file.path.clone(),
+                PreviewEntry {
+                    image,
+                    done: false,
+                    animation: None,
+                    animation_done: false,
+                },
+            );
+        }
+
+        let is_folder = matches!(display_key, DisplayKey::Folder(_));
+        state.previews_synced = Some(display_key);
+        if is_folder
+            && let Some(service) = state.preview_cache.as_ref()
+            && state.session.settings.recursive_cache_active()
+            && let Some(root) = state.session.browser.selected.clone()
+            && state.preview_recursive_root.as_deref() != Some(root.as_path())
         {
             service.cancel_recursive();
             service.start_recursive(root.clone());
-            *preview_recursive_root = Some(root);
+            state.preview_recursive_root = Some(root);
         }
-        session.browser.clear_hover();
+        state.session.browser.clear_hover();
         changed = true;
     }
+
     // Only active tiles of the visible grid may animate; every other animated handle is
     // released so its playback and decoded frames stop.
-    for (path, entry) in previews.iter_mut() {
-        if session.should_animate_thumbnail(path) {
-            ensure_animation(entry, cache, path);
+    for (path, entry) in state.previews.iter_mut() {
+        if state.session.should_animate_thumbnail(path) {
+            ensure_animation(entry, &state.cache, path);
         } else if entry.animation.is_some() {
             entry.animation = None;
             entry.animation_done = false;

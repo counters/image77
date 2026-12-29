@@ -17,7 +17,7 @@ pub(crate) fn browser(s: &State, root: &Path, t: &tok::Theme, dark: bool, scale:
     let toolbar = toolbar::toolbar(s, root, t, dark);
     let sidebar = directory_tree::directory_tree(s, t, dark);
     let thumbnails = thumbnails::thumbnails(s, t, dark, scale);
-    let status = status_bar::status_bar(s, t);
+    let status = status_bar::status_bar(s, t, dark);
     col()
         .key("browser")
         .w_full()

@@ -1,6 +1,6 @@
 //! Persistent preview cache adapter: background indexing, decoding, encoding, and pack writes.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -20,6 +20,9 @@ use super::state::State;
 
 const WRITE_BATCH_WAIT: Duration = Duration::from_millis(5);
 const WRITE_BATCH_MAX: usize = 256;
+
+/// Maximum number of parent directories whose existing packs are probed for one search view.
+const MAX_SEARCH_CACHE_DIRECTORIES: usize = 32;
 
 /// One visible image file that should be served from the cache.
 #[derive(Clone)]
@@ -82,12 +85,19 @@ pub(crate) enum CacheEvent {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RequestMode {
+    ReadWrite,
+    ReadOnly,
+}
+
 struct Request {
     name: String,
     path: PathBuf,
     stamp: FileStamp,
     directory: Arc<Path>,
     pack_slot: Arc<PackSlot>,
+    mode: RequestMode,
 }
 
 struct Task {
@@ -174,7 +184,18 @@ impl WorkQueue {
         if state.low_paths.remove(&path) {
             state.low.retain(|queued| queued.request.path != path);
         }
-        if state.active.contains(&path) || state.high_paths.contains(&path) {
+        if state.active.contains(&path) {
+            return true;
+        }
+        if state.high_paths.contains(&path) {
+            if let Some(queued) = state
+                .high
+                .iter_mut()
+                .find(|queued| queued.request.path == path)
+                && queued.request.mode != task.request.mode
+            {
+                *queued = task;
+            }
             return true;
         }
         state.high_paths.insert(path);
@@ -362,9 +383,65 @@ impl Service {
                     stamp: file.stamp,
                     directory: Arc::clone(&directory),
                     pack_slot: Arc::clone(&pack_slot),
+                    mode: RequestMode::ReadWrite,
                 },
             };
             accepted &= self.queue.push_high(task);
+        }
+        accepted
+    }
+
+    /// Queues read-only cache lookups for search results grouped by each file's parent directory.
+    ///
+    /// Returns the paths that were accepted for cache lookup. Files in directories beyond
+    /// [`MAX_SEARCH_CACHE_DIRECTORIES`] or without a parent directory are omitted so the caller
+    /// decodes them directly without probing packs.
+    pub(crate) fn request_search(&self, files: Vec<VisibleFile>) -> HashSet<PathBuf> {
+        let mut directories: Vec<Arc<Path>> = Vec::new();
+        let mut group_indices: HashMap<PathBuf, usize> = HashMap::new();
+        let mut groups: Vec<Vec<VisibleFile>> = Vec::new();
+        for file in files {
+            let Some(parent) = file.path.parent() else {
+                continue;
+            };
+            if parent.as_os_str().is_empty() {
+                continue;
+            }
+            let parent_key = parent.to_path_buf();
+            let index = if let Some(&index) = group_indices.get(&parent_key) {
+                index
+            } else {
+                if groups.len() >= MAX_SEARCH_CACHE_DIRECTORIES {
+                    continue;
+                }
+                let index = groups.len();
+                group_indices.insert(parent_key, index);
+                directories.push(Arc::from(parent));
+                groups.push(Vec::new());
+                index
+            };
+            groups[index].push(file);
+        }
+
+        let mut accepted = HashSet::new();
+        for (directory, files) in directories.into_iter().zip(groups) {
+            let pack_slot = Arc::new(PackSlot::new(directory.to_path_buf()));
+            for file in files {
+                let path = file.path.clone();
+                let task = Task {
+                    request: Request {
+                        name: file.name,
+                        path: file.path,
+                        stamp: file.stamp,
+                        directory: Arc::clone(&directory),
+                        pack_slot: Arc::clone(&pack_slot),
+                        mode: RequestMode::ReadOnly,
+                    },
+                };
+                if self.queue.push_high(task) {
+                    accepted.insert(path);
+                }
+            }
         }
         accepted
     }
@@ -528,6 +605,9 @@ fn process_task(task: Task, store: &Store) -> TaskOutcome {
     }
 
     let stamp = request.stamp;
+    if request.mode == RequestMode::ReadOnly {
+        return TaskOutcome::Fallback { stamp };
+    }
     let Ok(bytes) = fs::read(&request.path) else {
         return TaskOutcome::Fallback { stamp };
     };
@@ -685,6 +765,7 @@ fn walk_recursive(
                     stamp,
                     directory: Arc::clone(&shared_directory),
                     pack_slot: Arc::clone(&pack_slot),
+                    mode: RequestMode::ReadWrite,
                 },
             });
         }
@@ -747,6 +828,7 @@ pub(super) fn reconfigure(state: &mut State) {
         service.cancel_recursive();
         if has_synced
             && state.session.settings.recursive_cache_active()
+            && !state.session.browser.showing_search_results()
             && let Some(root) = state.session.browser.selected.clone()
         {
             service.start_recursive(root.clone());

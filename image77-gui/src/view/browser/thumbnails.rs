@@ -20,7 +20,7 @@ pub(crate) const THUMB_W: f32 = 140.0;
 /// Thumbnail preview height in logical points.
 pub(crate) const THUMB_H: f32 = 128.0;
 
-/// Builds the right-hand pane for the currently selected directory.
+/// Builds the right-hand pane for the currently displayed collection.
 pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
     let accent = tok::accent(0, dark);
     let mut pane = col()
@@ -37,11 +37,25 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
     if tree.selected().is_none() {
         return pane.child(centered_message("Choose a folder", t));
     }
-    let Some(node) = tree.selected_node() else {
+
+    if s.session.browser.showing_search_results() {
+        if s.session.search_prompt_visible() {
+            return pane.child(centered_message("Enable indexing to search", t));
+        }
+        if s.session.browser.search_results.is_none() {
+            return pane.child(centered_message("Run a search", t));
+        }
+        let files = s.current_files().unwrap_or(&[]);
+        if files.is_empty() {
+            return pane.child(centered_message("No matching images", t));
+        }
+        return pane.child(thumbnail_grid(files.len(), t, accent, scale));
+    }
+
+    let Some(state) = s.current_state() else {
         return pane.child(centered_message("Folder is unavailable", t));
     };
-
-    match &node.state {
+    match state {
         LoadState::Idle | LoadState::Loading(_) => {
             pane = pane.child(centered_message("Loading\u{2026}", t));
         }
@@ -49,39 +63,41 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
             pane = pane.child(centered_error(error, dark));
         }
         LoadState::Loaded => {
-            if node.files.is_empty() {
+            let files = s.current_files().unwrap_or(&[]);
+            if files.is_empty() {
                 pane = pane.child(centered_message("No images in this folder", t));
             } else {
-                let count = node.files.len();
-                let theme = *t;
-                pane = pane.child(
-                    col()
-                        .key("thumb-scroll")
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(ScrollSpec::default())
-                        .child(
-                            col()
-                                .key("thumb-grid")
-                                .w_full()
-                                .padding(12.0)
-                                .gap(12.0)
-                                .virtual_grid(
-                                    count,
-                                    (CELL_W, CELL_H),
-                                    |s: &State, i| match s.current_file_key(i) {
-                                        Some(key) => Cow::Borrowed(key),
-                                        None => Cow::Owned(format!("file-{i}")),
-                                    },
-                                    move |s: &State, i| thumbnail_cell(s, i, &theme, accent, scale),
-                                ),
-                        ),
-                );
+                pane = pane.child(thumbnail_grid(files.len(), t, accent, scale));
             }
         }
     }
     pane
+}
+
+fn thumbnail_grid(count: usize, t: &tok::Theme, accent: rune::Color, scale: f32) -> El {
+    let theme = *t;
+    col()
+        .key("thumb-scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .key("thumb-grid")
+                .w_full()
+                .padding(12.0)
+                .gap(12.0)
+                .virtual_grid(
+                    count,
+                    (CELL_W, CELL_H),
+                    |s: &State, i| match s.current_file_key(i) {
+                        Some(key) => Cow::Borrowed(key.as_ref()),
+                        None => Cow::Owned(format!("file-{i}")),
+                    },
+                    move |s: &State, i| thumbnail_cell(s, i, &theme, accent, scale),
+                ),
+        )
 }
 
 fn centered_message(message: &'static str, t: &tok::Theme) -> El {
@@ -108,13 +124,7 @@ fn centered_error(message: &str, dark: bool) -> El {
 }
 
 fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scale: f32) -> El {
-    let node = s
-        .current_node()
-        .filter(|node| matches!(node.state, LoadState::Loaded));
-    let Some(node) = node else {
-        return el();
-    };
-    let Some(file) = node.files.get(i) else {
+    let Some(file) = s.current_files().and_then(|files| files.get(i)) else {
         return el();
     };
     let selected = s.session.browser.selected_file.as_deref() == Some(file.path.as_path());
@@ -123,13 +133,13 @@ fn thumbnail_cell(s: &State, i: usize, t: &tok::Theme, accent: rune::Color, scal
         FileKind::Image => "Image",
         FileKind::Raw => "RAW",
     };
-    let Some(shared_path) = node.file_path_at(i).cloned() else {
+    let Some(shared_path) = s.current_file_path(i) else {
         return el();
     };
-    let Some(key) = node.file_key_at(i).cloned() else {
+    let Some(key) = s.current_file_key(i) else {
         return el();
     };
-    let Some(name) = node.file_name_at(i).cloned() else {
+    let Some(name) = s.current_file_name(i) else {
         return el();
     };
     let preview = match file.kind {
