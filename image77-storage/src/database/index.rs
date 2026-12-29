@@ -187,8 +187,8 @@ impl Database {
     fn adopt_nested_roots(&self, root_id: i64, root: &Path) -> Result<(), DatabaseError> {
         let mut nested = Vec::new();
         {
-            let mut rows = self.inner.query("SELECT id, path FROM index_roots", ())?;
-            while let Some(row) = rows.next() {
+            let rows = self.inner.query("SELECT id, path FROM index_roots", ())?;
+            for row in rows {
                 let row = row?;
                 let id = row.get::<i64>(0)?;
                 let path = row.get::<String>(1)?;
@@ -210,11 +210,11 @@ impl Database {
             }
             let mut files = Vec::new();
             {
-                let mut rows = self.inner.query(
+                let rows = self.inner.query(
                     "SELECT id, path FROM index_files WHERE root_id = $1",
                     (nested_id,),
                 )?;
-                while let Some(row) = rows.next() {
+                for row in rows {
                     let row = row?;
                     files.push((row.get::<i64>(0)?, row.get::<String>(1)?));
                 }
@@ -239,8 +239,8 @@ impl Database {
         let target = Path::new(path);
         let mut best: Option<(usize, CoveringRoot)> = None;
         {
-            let mut rows = self.inner.query("SELECT id, path FROM index_roots", ())?;
-            while let Some(row) = rows.next() {
+            let rows = self.inner.query("SELECT id, path FROM index_roots", ())?;
+            for row in rows {
                 let row = row?;
                 let id = row.get::<i64>(0)?;
                 let root_path = row.get::<String>(1)?;
@@ -270,12 +270,12 @@ impl Database {
 
     /// Lists stored file metadata for incremental comparison of one root.
     pub fn indexed_file_meta(&self, root_id: i64) -> Result<Vec<IndexedFileMeta>, DatabaseError> {
-        let mut rows = self.inner.query(
+        let rows = self.inner.query(
             "SELECT path, kind, size, modified_ns FROM index_files WHERE root_id = $1",
             (root_id,),
         )?;
         let mut files = Vec::new();
-        while let Some(row) = rows.next() {
+        for row in rows {
             let row = row?;
             files.push(IndexedFileMeta {
                 path: row.get::<String>(0)?,
