@@ -69,10 +69,54 @@ fn language_from_tag(tag: &str) -> Option<Language> {
 }
 
 /// Persisted application settings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Preferred UI language.
     pub language: LanguagePreference,
+    /// Whether grid and status-bar previews are cached on disk.
+    pub cache_previews: bool,
+    /// Whether previews are prepared recursively for folders below the open directory.
+    pub cache_recursive: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: LanguagePreference::System,
+            cache_previews: true,
+            cache_recursive: false,
+        }
+    }
+}
+
+impl Settings {
+    /// Loads persisted settings from storage, converting raw values to domain types.
+    pub fn load(
+        database: &image77_storage::Database,
+    ) -> Result<Self, image77_storage::DatabaseError> {
+        let language = LanguagePreference::parse(&database.load_language_code()?)
+            .unwrap_or(LanguagePreference::System);
+        Ok(Self {
+            language,
+            cache_previews: database.load_cache_previews()?,
+            cache_recursive: database.load_cache_recursive()?,
+        })
+    }
+
+    /// Saves the language preference through the raw storage API.
+    pub fn save_language(
+        database: &image77_storage::Database,
+        preference: LanguagePreference,
+    ) -> Result<(), image77_storage::DatabaseError> {
+        database.save_language_code(preference.as_str())
+    }
+
+    /// Returns whether recursive cache preparation is active.
+    ///
+    /// Recursive preparation is always subordinate to the master preview cache switch.
+    pub const fn recursive_cache_active(self) -> bool {
+        self.cache_previews && self.cache_recursive
+    }
 }
 
 #[cfg(test)]
@@ -83,6 +127,26 @@ mod tests {
     fn preference_defaults_to_system() {
         assert_eq!(LanguagePreference::default(), LanguagePreference::System);
         assert_eq!(Settings::default().language, LanguagePreference::System);
+    }
+
+    #[test]
+    fn cache_defaults_enable_previews_without_recursion() {
+        let settings = Settings::default();
+        assert!(settings.cache_previews);
+        assert!(!settings.cache_recursive);
+        assert!(!settings.recursive_cache_active());
+
+        let recursive = Settings {
+            cache_recursive: true,
+            ..settings
+        };
+        assert!(recursive.recursive_cache_active());
+        let disabled = Settings {
+            cache_previews: false,
+            cache_recursive: true,
+            ..settings
+        };
+        assert!(!disabled.recursive_cache_active());
     }
 
     #[test]

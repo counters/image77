@@ -20,6 +20,8 @@ pub(super) fn navigation_overlay(state: &State, accent: Color) -> El {
         .items_center()
         .justify_between()
         .px(NAVIGATION_GAP);
+    // Keep two fixed slots so `justify_between` anchors the live button to its own side:
+    // left slot is "previous", right slot is "next". A missing side is an empty spacer.
     if has_previous {
         overlay = overlay.child(navigation_button(
             "viewer-previous",
@@ -28,6 +30,8 @@ pub(super) fn navigation_overlay(state: &State, accent: Color) -> El {
             accent,
             previous_viewer,
         ));
+    } else {
+        overlay = overlay.child(el());
     }
     if has_next {
         overlay = overlay.child(navigation_button(
@@ -37,6 +41,8 @@ pub(super) fn navigation_overlay(state: &State, accent: Color) -> El {
             accent,
             next_viewer,
         ));
+    } else {
+        overlay = overlay.child(el());
     }
     overlay
 }

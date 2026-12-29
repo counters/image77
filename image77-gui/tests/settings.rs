@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use image77_core::settings::LanguagePreference;
+use image77_core::settings::{LanguagePreference, Settings};
 use image77_gui::app::{State, WINDOW_SIZE, poll};
 use image77_gui::view::view;
 use image77_storage::Database;
@@ -144,7 +144,9 @@ fn selecting_language_persists_it_and_updates_state() {
         assert_eq!(rt.state.session.settings.language, expected);
         assert!(rt.state.settings_error.is_none());
         assert_eq!(
-            rt.state.database.as_ref().unwrap().load_language().unwrap(),
+            Settings::load(rt.state.database.as_ref().unwrap())
+                .unwrap()
+                .language,
             expected
         );
     }
@@ -153,7 +155,7 @@ fn selecting_language_persists_it_and_updates_state() {
     rt.state.database.take().unwrap().close().unwrap();
     let reopened = Database::open(dir.path.join("database")).unwrap();
     assert_eq!(
-        reopened.load_language().unwrap(),
+        Settings::load(&reopened).unwrap().language,
         LanguagePreference::System
     );
 }

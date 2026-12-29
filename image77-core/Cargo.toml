@@ -7,3 +7,4 @@ publish.workspace = true
 
 [dependencies]
 image77-exif.workspace = true
+image77-storage.workspace = true

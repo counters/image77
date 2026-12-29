@@ -3,16 +3,18 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use rune::tok::{self, type_};
-use rune::{El, row, text, text_static};
-
-use crate::app::State;
 use image77_core::directory::{
     ExtensionDisplay, FileKind, ImageFile, ModifiedDisplay, SizeDisplay,
 };
+use image77_core::index::IndexPhase;
+use rune::tok::{self, type_};
+use rune::{El, LoopSpec, el, row, text, text_static};
+
+use crate::app::State;
+use crate::view::components::error_color;
 
 /// Builds the bottom status bar for the folder browser.
-pub fn status_bar(s: &State, t: &tok::Theme) -> El {
+pub fn status_bar(s: &State, t: &tok::Theme, dark: bool) -> El {
     let details: Cow<'static, str> = selected_file(s)
         .map(|file| Cow::Owned(describe_file(s, file)))
         .unwrap_or_else(|| item_summary(s));
@@ -37,17 +39,72 @@ pub fn status_bar(s: &State, t: &tok::Theme) -> El {
             bar = bar.label(details).child(summary);
         }
     }
+    if let Some(indexing) = indexing_status(s, t, dark) {
+        bar = bar.child(indexing);
+    }
     bar
 }
 
 fn style_status_text(summary: El, t: &tok::Theme) -> El {
     summary
         .key("status-text")
-        .w_full()
+        .grow(1.0)
         .min_w(0.0)
         .font(type_::LABEL)
         .color(t.text_secondary)
         .truncate_middle()
+}
+
+fn indexing_status(s: &State, t: &tok::Theme, dark: bool) -> Option<El> {
+    let status = s.session.index_status()?;
+    match &status.phase {
+        IndexPhase::Running => {
+            let accent = tok::accent(0, dark);
+            let spinner = el()
+                .key("indexing-spinner")
+                .size(12.0, 12.0)
+                .a11y_hidden()
+                .looping(LoopSpec::rotation(1.0).fps(12.0))
+                .child(
+                    el().size(4.0, 4.0)
+                        .absolute(4.0, 0.0)
+                        .radius(2.0)
+                        .fill(accent)
+                        .a11y_hidden(),
+                );
+            Some(
+                row()
+                    .key("indexing-status")
+                    .h(20.0)
+                    .px(8.0)
+                    .gap(6.0)
+                    .items_center()
+                    .child(spinner)
+                    .child(
+                        text(format_args!("Indexing: {} files", status.processed))
+                            .key("indexing-status-text")
+                            .font(type_::LABEL)
+                            .color(t.text_secondary),
+                    ),
+            )
+        }
+        IndexPhase::Failed(message) => Some(
+            row()
+                .key("indexing-status")
+                .h(20.0)
+                .px(8.0)
+                .gap(6.0)
+                .items_center()
+                .child(
+                    text(message.as_str())
+                        .key("indexing-status-text")
+                        .font(type_::LABEL)
+                        .color(error_color(dark))
+                        .truncate_middle(),
+                ),
+        ),
+        IndexPhase::Idle | IndexPhase::Finished => None,
+    }
 }
 
 fn selected_file(s: &State) -> Option<&ImageFile> {
@@ -98,6 +155,5 @@ fn describe_file(s: &State, file: &ImageFile) -> String {
 }
 
 fn image_dimensions(s: &State) -> Option<[u32; 2]> {
-    let [width, height] = s.selected_image()?.intrinsic_size()?;
-    Some([width.round() as u32, height.round() as u32])
+    s.selected_dimensions()
 }

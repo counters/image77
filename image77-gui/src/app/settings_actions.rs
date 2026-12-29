@@ -1,7 +1,8 @@
 //! Settings dialog actions and persistence.
 
-use image77_core::settings::LanguagePreference;
+use image77_core::settings::{LanguagePreference, Settings};
 
+use super::cache;
 use super::state::State;
 
 /// Opens the settings dialog.
@@ -23,7 +24,7 @@ pub(crate) fn select_language(state: &mut State, preference: LanguagePreference)
         state.settings_error = Some("Cannot save settings: database is unavailable".into());
         return;
     };
-    match database.save_language(preference) {
+    match Settings::save_language(database, preference) {
         Ok(()) => {
             state.session.settings.language = preference;
             state.settings_error = None;
@@ -34,10 +35,67 @@ pub(crate) fn select_language(state: &mut State, preference: LanguagePreference)
     }
 }
 
+/// Enables or disables persistent preview caching, saving it before updating state.
+pub(crate) fn set_cache_previews(state: &mut State, enabled: bool) {
+    if state.session.settings.cache_previews == enabled {
+        return;
+    }
+    let next = Settings {
+        cache_previews: enabled,
+        ..state.session.settings
+    };
+    let Some(database) = state.database.as_ref() else {
+        state.settings_error = Some("Cannot save settings: database is unavailable".into());
+        return;
+    };
+    match database.save_cache_settings(next.cache_previews, next.cache_recursive) {
+        Ok(()) => {
+            state.session.settings = next;
+            state.settings_error = None;
+            if enabled {
+                state.previews.clear();
+                state.preview_source_sizes.clear();
+                state.previews_synced = None;
+            }
+            cache::reconfigure(state);
+        }
+        Err(error) => {
+            state.settings_error = Some(format!("Cannot save settings: {error}"));
+        }
+    }
+}
+
+/// Enables or disables recursive cache preparation while preview caching is active.
+pub(crate) fn set_cache_recursive(state: &mut State, enabled: bool) {
+    if state.session.settings.cache_recursive == enabled {
+        return;
+    }
+    if enabled && !state.session.settings.cache_previews {
+        return;
+    }
+    let next = Settings {
+        cache_recursive: enabled,
+        ..state.session.settings
+    };
+    let Some(database) = state.database.as_ref() else {
+        state.settings_error = Some("Cannot save settings: database is unavailable".into());
+        return;
+    };
+    match database.save_cache_settings(next.cache_previews, next.cache_recursive) {
+        Ok(()) => {
+            state.session.settings = next;
+            state.settings_error = None;
+            cache::reconfigure(state);
+        }
+        Err(error) => {
+            state.settings_error = Some(format!("Cannot save settings: {error}"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image77_core::settings::Settings;
     use image77_storage::Database;
 
     #[test]
@@ -62,14 +120,18 @@ mod tests {
         assert_eq!(state.session.settings.language, LanguagePreference::Russian);
         assert!(state.settings_error.is_none());
         assert_eq!(
-            state.database.as_ref().unwrap().load_language().unwrap(),
+            Settings::load(state.database.as_ref().unwrap())
+                .unwrap()
+                .language,
             LanguagePreference::Russian
         );
 
         select_language(&mut state, LanguagePreference::System);
         assert_eq!(state.session.settings.language, LanguagePreference::System);
         assert_eq!(
-            state.database.as_ref().unwrap().load_language().unwrap(),
+            Settings::load(state.database.as_ref().unwrap())
+                .unwrap()
+                .language,
             LanguagePreference::System
         );
     }
@@ -83,6 +145,7 @@ mod tests {
         };
         state.session.settings = Settings {
             language: LanguagePreference::English,
+            ..Settings::default()
         };
 
         select_language(&mut state, LanguagePreference::English);
@@ -90,7 +153,9 @@ mod tests {
         assert_eq!(state.session.settings.language, LanguagePreference::English);
         assert!(state.settings_error.is_none());
         assert_eq!(
-            state.database.as_ref().unwrap().load_language().unwrap(),
+            Settings::load(state.database.as_ref().unwrap())
+                .unwrap()
+                .language,
             LanguagePreference::System
         );
     }
@@ -100,6 +165,7 @@ mod tests {
         let mut state = State::default();
         state.session.settings = Settings {
             language: LanguagePreference::Russian,
+            ..Settings::default()
         };
 
         select_language(&mut state, LanguagePreference::English);

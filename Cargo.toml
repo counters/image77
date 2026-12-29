@@ -1,17 +1,18 @@
 [workspace]
 resolver = "3"
-members = ["image77-exif", "image77-core", "image77-storage", "image77-gui"]
+members = ["image77-exif", "image77-core", "image77-storage", "image77-preview", "image77-gui"]
 default-members = ["image77-gui"]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.101.0"
 publish = false
 
 [workspace.dependencies]
 image77-core = { path = "image77-core" }
 image77-exif = { path = "image77-exif" }
 image77-storage = { path = "image77-storage" }
+image77-preview = { path = "image77-preview" }
 miniz_oxide = "0.9.1"
 stoolap = { version = "0.5.2", default-features = false }
