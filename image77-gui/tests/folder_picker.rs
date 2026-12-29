@@ -1010,12 +1010,21 @@ fn search_consent_can_be_declined_or_enabled_and_is_persisted() {
     tap(&mut rt, "indexing-decline");
     assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Tree);
     assert!(rt.find("directory-tree").is_some());
-    assert!(!database.load_index_enabled().unwrap());
+    assert!(
+        database
+            .covering_index_root(&folder.path.to_string_lossy())
+            .unwrap()
+            .is_none()
+    );
 
     tap(&mut rt, "sidebar-tab-search");
     tap(&mut rt, "indexing-enable");
-    assert!(rt.state.session.settings.index_enabled);
-    assert!(database.load_index_enabled().unwrap());
+    assert!(
+        database
+            .covering_index_root(&folder.path.to_string_lossy())
+            .unwrap()
+            .is_some()
+    );
     assert!(rt.find("search-form").is_some());
     assert!(rt.find("indexing-consent").is_none());
     wait_until(&mut rt, |state| {
@@ -1035,10 +1044,11 @@ fn search_form_filters_results_and_reports_database_errors() {
     std::fs::write(&photo, png_with_exif(&sample_exif_tiff())).unwrap();
     std::fs::write(folder.path.join("plain.png"), PNG_1X1).unwrap();
     let database = Database::open_in_memory().unwrap();
-    database.save_index_enabled(true).unwrap();
+    database
+        .add_index_root(&folder.path.to_string_lossy())
+        .unwrap();
     let mut rt = runtime(true);
     rt.state.database = Some(database.clone());
-    rt.state.session.settings.index_enabled = true;
     rt.state.session.attach_index(&database, Arc::new(|| {}));
     open_key_dialog(&mut rt, &folder.path);
     wait_until(&mut rt, |state| {
@@ -1121,4 +1131,30 @@ fn indexing_progress_shows_status_and_spinner_until_the_worker_finishes() {
     rt.frame(0.0);
     assert!(rt.find("indexing-spinner").is_none());
     assert!(rt.find("indexing-status").is_none());
+}
+
+#[test]
+fn indexing_failure_is_shown_in_the_status_bar() {
+    let folder = TempFolder::new("indexing-failure");
+    let missing = folder.path.join("missing");
+    let database = Database::open_in_memory().unwrap();
+    let mut rt = runtime(true);
+    rt.state.database = Some(database.clone());
+    rt.state.session.attach_index(&database, Arc::new(|| {}));
+    rt.state.session.choose_folder(missing.clone());
+    rt.state.session.enable_indexing(&database).unwrap();
+    wait_until(&mut rt, |state| {
+        state
+            .session
+            .index_status()
+            .is_some_and(|status| matches!(status.phase, IndexPhase::Failed(_)))
+    });
+    rt.frame(0.0);
+
+    assert!(rt.find("indexing-spinner").is_none());
+    let status = element_text(&rt, "indexing-status-text").expect("failure text");
+    assert!(
+        status.contains("Cannot read folder"),
+        "unexpected text: {status}"
+    );
 }

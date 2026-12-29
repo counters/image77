@@ -1,7 +1,7 @@
 //! Background folder and EXIF I/O and Rune preview handle synchronization.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use image77_core::browser::DisplayKey;
@@ -180,7 +180,12 @@ fn refresh_previews(state: &mut State) -> bool {
 
     let mut changed = false;
     if state.previews_synced.as_ref() != Some(&display_key) {
-        let files = state.session.browser.current_files().unwrap_or(&[]);
+        let files = state
+            .session
+            .browser
+            .current_files()
+            .unwrap_or(&[])
+            .to_vec();
         let image_paths: HashSet<&Path> = files
             .iter()
             .filter(|file| file.kind == FileKind::Image)
@@ -223,39 +228,47 @@ fn refresh_previews(state: &mut State) -> bool {
                 );
             }
         }
+
+        let mut accepted = HashSet::new();
         if !cache_files.is_empty()
             && let Some(service) = state.preview_cache.as_ref()
-            && let Some(directory) = (match &display_key {
-                DisplayKey::Folder(path) => Some(Arc::clone(path)),
-                DisplayKey::Search(_) => state
-                    .session
-                    .browser
-                    .tree()
-                    .map(|tree| Arc::clone(tree.root_node().shared_path())),
-            })
-            && !service.request_visible(directory, cache_files)
         {
-            for file in files.iter().filter(|file| file.kind == FileKind::Image) {
-                if state.previews.contains_key(&file.path) {
-                    continue;
+            match &display_key {
+                DisplayKey::Folder(directory) => {
+                    let paths: Vec<PathBuf> =
+                        cache_files.iter().map(|file| file.path.clone()).collect();
+                    if service.request_visible(Arc::clone(directory), cache_files) {
+                        accepted.extend(paths);
+                    }
                 }
-                let image =
-                    state
-                        .cache
-                        .file_resized(&file.path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
-                state.previews.insert(
-                    file.path.clone(),
-                    PreviewEntry {
-                        image,
-                        done: false,
-                        animation: None,
-                        animation_done: false,
-                    },
-                );
+                DisplayKey::Search(_) => {
+                    accepted = service.request_search(cache_files);
+                }
             }
         }
+        for file in files.iter().filter(|file| file.kind == FileKind::Image) {
+            if state.previews.contains_key(&file.path) || accepted.contains(&file.path) {
+                continue;
+            }
+            let image =
+                state
+                    .cache
+                    .file_resized(&file.path, [THUMB_W, THUMB_H], 1.0, SurfaceFit::Fit);
+            state.previews.insert(
+                file.path.clone(),
+                PreviewEntry {
+                    image,
+                    done: false,
+                    animation: None,
+                    animation_done: false,
+                },
+            );
+        }
+
+        let is_folder = matches!(display_key, DisplayKey::Folder(_));
         state.previews_synced = Some(display_key);
-        if let Some(service) = state.preview_cache.as_ref()
+        if is_folder
+            && let Some(service) = state.preview_cache.as_ref()
             && state.session.settings.recursive_cache_active()
             && let Some(root) = state.session.browser.selected.clone()
             && state.preview_recursive_root.as_deref() != Some(root.as_path())

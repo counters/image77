@@ -1,8 +1,8 @@
 //! Embedded Stoolap database for Image77 persistence.
 //!
-//! This crate no longer depends on `image77-core`: it works with raw settings values only (for
-//! example the language code), while domain types such as [`LanguagePreference`](image77_core::settings::LanguagePreference)
-//! and [`Settings`](image77_core::settings::Settings) live in `image77-core`.
+//! This crate is raw persistence on Stoolap and has no dependency on `image77-core`: it works
+//! with raw settings values only (for example the language code), while domain types such as
+//! `LanguagePreference` and `Settings` live in `image77-core`.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -12,8 +12,8 @@ pub mod schema;
 pub mod settings;
 
 pub use index::{
-    INDEX_KIND_IMAGE, INDEX_KIND_RAW, INDEX_STATUS_ERROR, INDEX_STATUS_INDEXED,
-    INDEX_STATUS_NO_METADATA, IndexFileRow, IndexedFile,
+    CoveringRoot, INDEX_KIND_IMAGE, INDEX_KIND_RAW, INDEX_STATUS_ERROR, INDEX_STATUS_INDEXED,
+    INDEX_STATUS_NO_METADATA, IndexFileRow, IndexedFile, IndexedFileMeta,
 };
 pub use settings::DatabaseError;
 
@@ -22,8 +22,8 @@ use std::path::Path;
 use stoolap::Database as StoolapDatabase;
 
 use settings::{
-    load_cache_previews, load_cache_recursive, load_index_enabled, load_language_code,
-    save_cache_settings, save_index_enabled, save_language_code,
+    load_cache_previews, load_cache_recursive, load_language_code, save_cache_settings,
+    save_language_code,
 };
 
 /// Handle to the embedded settings/indexing database.
@@ -88,16 +88,6 @@ impl Database {
         recursive: bool,
     ) -> Result<(), DatabaseError> {
         save_cache_settings(&self.inner, previews, recursive)
-    }
-
-    /// Loads the indexing enable flag, defaulting to `false`.
-    pub fn load_index_enabled(&self) -> Result<bool, DatabaseError> {
-        load_index_enabled(&self.inner)
-    }
-
-    /// Stores the indexing enable flag.
-    pub fn save_index_enabled(&self, enabled: bool) -> Result<(), DatabaseError> {
-        save_index_enabled(&self.inner, enabled)
     }
 }
 
@@ -206,6 +196,71 @@ mod tests {
         assert_eq!(db.load_language_code().unwrap(), "ru");
         assert!(db.load_cache_previews().unwrap());
         assert!(!db.load_cache_recursive().unwrap());
+    }
+
+    #[test]
+    fn opening_an_old_index_schema_resets_index_tables_and_keeps_settings() {
+        let dir = TempDir::new("old-index-schema");
+        let path = dir.path.join("database");
+        let dsn = format!("file://{}", path.to_str().unwrap());
+        let raw = StoolapDatabase::open(&dsn).unwrap();
+        raw.execute(schema::CREATE_SETTINGS, ()).unwrap();
+        raw.execute(schema::CREATE_CACHE_SETTINGS, ()).unwrap();
+        raw.execute(
+            "INSERT INTO settings (id, language) VALUES (1, $1)",
+            ("ru",),
+        )
+        .unwrap();
+        raw.execute(
+            "INSERT INTO cache_settings (id, previews, recursive_folders) VALUES (1, $1, $2)",
+            (false, true),
+        )
+        .unwrap();
+        raw.execute(
+            "CREATE TABLE index_settings (id INTEGER PRIMARY KEY, enabled BOOLEAN NOT NULL)",
+            (),
+        )
+        .unwrap();
+        raw.execute(
+            "CREATE TABLE index_files (\
+                id INTEGER PRIMARY KEY AUTO_INCREMENT, path TEXT NOT NULL UNIQUE)",
+            (),
+        )
+        .unwrap();
+        raw.execute(
+            "CREATE TABLE index_root_files (\
+                root_id INTEGER NOT NULL, file_id INTEGER NOT NULL, PRIMARY KEY (root_id, file_id))",
+            (),
+        )
+        .unwrap();
+        raw.close().unwrap();
+
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.load_language_code().unwrap(), "ru");
+        assert!(!db.load_cache_previews().unwrap());
+        assert!(db.load_cache_recursive().unwrap());
+        let root_id = db.add_index_root("/photos").unwrap();
+        let file = IndexedFile {
+            path: "trip/a.jpg".into(),
+            name: "a.jpg".into(),
+            kind: INDEX_KIND_IMAGE,
+            size: 1,
+            modified_ns: Some(1),
+            make: None,
+            model: None,
+            taken_at: None,
+            taken_utc_offset_minutes: None,
+            ai_generated: false,
+            status: INDEX_STATUS_NO_METADATA,
+            error: None,
+        };
+        db.upsert_indexed_file(root_id, &file).unwrap();
+        assert!(db.inner.query("SELECT * FROM index_settings", ()).is_err());
+        assert!(
+            db.inner
+                .query("SELECT * FROM index_root_files", ())
+                .is_err()
+        );
     }
 
     #[test]

@@ -216,6 +216,23 @@ pub fn format_modified(time: Option<SystemTime>) -> String {
     ModifiedDisplay(time).to_string()
 }
 
+/// Converts a `SystemTime` into nanoseconds since the Unix epoch, clamping out-of-range values.
+pub(crate) fn system_time_to_unix_nanos(time: SystemTime) -> Option<i64> {
+    let nanos = match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => i128::from(duration.as_secs())
+            .checked_mul(1_000_000_000)?
+            .checked_add(i128::from(duration.subsec_nanos()))?,
+        Err(error) => {
+            let duration = error.duration();
+            let magnitude = i128::from(duration.as_secs())
+                .checked_mul(1_000_000_000)?
+                .checked_add(i128::from(duration.subsec_nanos()))?;
+            -magnitude
+        }
+    };
+    Some(i64::try_from(nanos).unwrap_or(if nanos < 0 { i64::MIN } else { i64::MAX }))
+}
+
 /// Converts days since 1970-01-01 to a proleptic Gregorian calendar date.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;

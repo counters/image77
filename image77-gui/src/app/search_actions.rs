@@ -50,6 +50,9 @@ mod tests {
     #[test]
     fn declining_consent_returns_to_the_tree_tab() {
         let mut state = State::default();
+        state
+            .session
+            .choose_folder(std::path::PathBuf::from("/photos"));
         state.session.set_sidebar_tab(SidebarTab::Search);
         assert!(state.session.search_prompt_visible());
 
@@ -60,19 +63,21 @@ mod tests {
     }
 
     #[test]
-    fn consent_is_persisted_without_requiring_an_index_service() {
+    fn consent_adds_the_open_folder_to_index_roots_without_a_service() {
         let database = Database::open_in_memory().unwrap();
         let mut state = State {
             database: Some(database.clone()),
             ..State::default()
         };
+        state
+            .session
+            .choose_folder(std::path::PathBuf::from("/photos"));
         state.session.set_sidebar_tab(SidebarTab::Search);
 
         enable_indexing(&mut state);
 
-        assert!(state.session.settings.index_enabled);
         assert!(state.session.search_form_visible());
-        assert!(database.load_index_enabled().unwrap());
+        assert!(database.covering_index_root("/photos").unwrap().is_some());
     }
 
     #[test]

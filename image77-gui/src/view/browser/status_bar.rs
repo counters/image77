@@ -6,10 +6,12 @@ use std::fmt::Write as _;
 use image77_core::directory::{
     ExtensionDisplay, FileKind, ImageFile, ModifiedDisplay, SizeDisplay,
 };
+use image77_core::index::IndexPhase;
 use rune::tok::{self, type_};
 use rune::{El, LoopSpec, el, row, text, text_static};
 
 use crate::app::State;
+use crate::view::components::error_color;
 
 /// Builds the bottom status bar for the folder browser.
 pub fn status_bar(s: &State, t: &tok::Theme, dark: bool) -> El {
@@ -55,37 +57,54 @@ fn style_status_text(summary: El, t: &tok::Theme) -> El {
 
 fn indexing_status(s: &State, t: &tok::Theme, dark: bool) -> Option<El> {
     let status = s.session.index_status()?;
-    if !status.is_running() {
-        return None;
+    match &status.phase {
+        IndexPhase::Running => {
+            let accent = tok::accent(0, dark);
+            let spinner = el()
+                .key("indexing-spinner")
+                .size(12.0, 12.0)
+                .a11y_hidden()
+                .looping(LoopSpec::rotation(1.0).fps(12.0))
+                .child(
+                    el().size(4.0, 4.0)
+                        .absolute(4.0, 0.0)
+                        .radius(2.0)
+                        .fill(accent)
+                        .a11y_hidden(),
+                );
+            Some(
+                row()
+                    .key("indexing-status")
+                    .h(20.0)
+                    .px(8.0)
+                    .gap(6.0)
+                    .items_center()
+                    .child(spinner)
+                    .child(
+                        text(format_args!("Indexing: {} files", status.processed))
+                            .key("indexing-status-text")
+                            .font(type_::LABEL)
+                            .color(t.text_secondary),
+                    ),
+            )
+        }
+        IndexPhase::Failed(message) => Some(
+            row()
+                .key("indexing-status")
+                .h(20.0)
+                .px(8.0)
+                .gap(6.0)
+                .items_center()
+                .child(
+                    text(message.as_str())
+                        .key("indexing-status-text")
+                        .font(type_::LABEL)
+                        .color(error_color(dark))
+                        .truncate_middle(),
+                ),
+        ),
+        IndexPhase::Idle | IndexPhase::Finished => None,
     }
-    let accent = tok::accent(0, dark);
-    let spinner = el()
-        .key("indexing-spinner")
-        .size(12.0, 12.0)
-        .a11y_hidden()
-        .looping(LoopSpec::rotation(1.0).fps(12.0))
-        .child(
-            el().size(4.0, 4.0)
-                .absolute(4.0, 0.0)
-                .radius(2.0)
-                .fill(accent)
-                .a11y_hidden(),
-        );
-    Some(
-        row()
-            .key("indexing-status")
-            .h(20.0)
-            .px(8.0)
-            .gap(6.0)
-            .items_center()
-            .child(spinner)
-            .child(
-                text(format_args!("Indexing: {} files", status.processed))
-                    .key("indexing-status-text")
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
-            ),
-    )
 }
 
 fn selected_file(s: &State) -> Option<&ImageFile> {

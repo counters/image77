@@ -1,4 +1,4 @@
-//! Raw settings persistence: language, preview cache, and the indexing enable flag.
+//! Raw settings persistence: language and preview cache switches.
 
 use std::path::PathBuf;
 
@@ -12,9 +12,6 @@ const SAVE_CACHE_SETTINGS: &str = "INSERT INTO cache_settings \
     previews = EXCLUDED.previews, recursive_folders = EXCLUDED.recursive_folders";
 const SELECT_CACHE_SETTINGS: &str =
     "SELECT previews, recursive_folders FROM cache_settings WHERE id = 1";
-const SAVE_INDEX_ENABLED: &str = "INSERT INTO index_settings (id, enabled) VALUES (1, $1) \
-    ON CONFLICT (id) DO UPDATE SET enabled = EXCLUDED.enabled";
-const SELECT_INDEX_ENABLED: &str = "SELECT enabled FROM index_settings WHERE id = 1";
 
 /// Errors returned by the settings database.
 #[derive(Debug)]
@@ -91,25 +88,6 @@ pub fn save_cache_settings(
     Ok(())
 }
 
-/// Loads the indexing enable flag, defaulting to `false`.
-pub fn load_index_enabled(inner: &StoolapDatabase) -> Result<bool, DatabaseError> {
-    let mut rows = inner.query(SELECT_INDEX_ENABLED, ())?;
-    let Some(row) = rows.next() else {
-        return Ok(false);
-    };
-    let row = row?;
-    Ok(row
-        .get_value(0)
-        .and_then(Value::as_boolean)
-        .unwrap_or(false))
-}
-
-/// Stores the indexing enable flag.
-pub fn save_index_enabled(inner: &StoolapDatabase, enabled: bool) -> Result<(), DatabaseError> {
-    inner.execute(SAVE_INDEX_ENABLED, (enabled,))?;
-    Ok(())
-}
-
 fn load_cache_row(inner: &StoolapDatabase) -> Result<Option<(bool, bool)>, DatabaseError> {
     let mut rows = inner.query(SELECT_CACHE_SETTINGS, ())?;
     let Some(row) = rows.next() else {
@@ -170,16 +148,5 @@ mod tests {
         save_cache_settings(&inner, true, true).unwrap();
         assert!(load_cache_previews(&inner).unwrap());
         assert!(load_cache_recursive(&inner).unwrap());
-    }
-
-    #[test]
-    fn index_enabled_defaults_false_and_round_trips() {
-        let inner = StoolapDatabase::open_in_memory().unwrap();
-        crate::database::schema::ensure_schema(&inner).unwrap();
-        assert!(!load_index_enabled(&inner).unwrap());
-        save_index_enabled(&inner, true).unwrap();
-        assert!(load_index_enabled(&inner).unwrap());
-        save_index_enabled(&inner, false).unwrap();
-        assert!(!load_index_enabled(&inner).unwrap());
     }
 }

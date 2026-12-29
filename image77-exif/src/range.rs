@@ -7,10 +7,10 @@ use crate::container::{self, bmff};
 use crate::exif;
 use crate::metadata::{ExifData, ExifPhotoData};
 
-const MAX_IFDS: usize = 8;
-const MAX_ENTRIES: usize = 2048;
-const MAX_VALUE_BYTES: usize = 256 * 1024;
-const MAX_ASSEMBLED_BYTES: usize = 8 * 1024 * 1024;
+const MAX_IFDS: usize = 4;
+const MAX_ENTRIES: usize = 512;
+const MAX_VALUE_BYTES: usize = 64 * 1024;
+const MAX_ASSEMBLED_BYTES: usize = 1024 * 1024;
 
 /// Random-access byte source used by the partial metadata parser.
 ///
@@ -223,10 +223,10 @@ fn scan_webp<S: RangeSource + ?Sized>(
         if data_end > len {
             break;
         }
-        if &header[0..4] == b"EXIF" {
-            let Ok(size_usize) = usize::try_from(size) else {
-                break;
-            };
+        if &header[0..4] == b"EXIF"
+            && let Ok(size_usize) = usize::try_from(size)
+            && size_usize <= MAX_ASSEMBLED_BYTES
+        {
             scratch.clear();
             scratch.resize(size_usize, 0);
             read(source, data_start, scratch)?;
@@ -601,6 +601,7 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
     let ifd0 = endian.u32([header[4], header[5], header[6], header[7]]);
     let mut queue = vec![ifd0];
     let mut ifds: Vec<RawIfd> = Vec::new();
+    let mut assembled_bytes = 0usize;
     let mut head = 0usize;
     while head < queue.len() {
         let original_offset = queue[head];
@@ -660,6 +661,10 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
                 if sub_ifd != 0 {
                     queue.push(sub_ifd);
                 }
+                assembled_bytes = assembled_bytes.checked_add(4)?;
+                if assembled_bytes > MAX_ASSEMBLED_BYTES {
+                    return None;
+                }
                 entries.push(RawEntry {
                     tag,
                     typ,
@@ -670,6 +675,10 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
                 continue;
             }
             let value = if total <= 4 {
+                assembled_bytes = assembled_bytes.checked_add(total)?;
+                if assembled_bytes > MAX_ASSEMBLED_BYTES {
+                    return None;
+                }
                 raw[8..8 + total].to_vec()
             } else {
                 let value_offset =
@@ -677,8 +686,13 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
                 if value_offset.checked_add(total as u64)? > limit {
                     continue;
                 }
+                assembled_bytes = assembled_bytes.checked_add(total)?;
+                if assembled_bytes > MAX_ASSEMBLED_BYTES {
+                    return None;
+                }
                 let mut value = vec![0u8; total];
                 if read(source, value_offset, &mut value).is_none() {
+                    assembled_bytes -= total;
                     continue;
                 }
                 value
@@ -707,6 +721,9 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
     for ifd in &ifds {
         offsets.push(u32::try_from(cursor).ok()?);
         cursor = cursor.checked_add(block_size(ifd))?;
+    }
+    if assembled_bytes.checked_add(cursor)? > MAX_ASSEMBLED_BYTES {
+        return None;
     }
     let mut out = vec![0u8; cursor];
     out[0..2].copy_from_slice(&header[0..2]);
@@ -739,6 +756,10 @@ fn parse_tiff_range<S: RangeSource + ?Sized>(
                 out[pos + 8..pos + 12].fill(0);
                 out[pos + 8..pos + 8 + entry.value.len()].copy_from_slice(&entry.value);
             } else {
+                let new_len = out.len().checked_add(entry.value.len())?;
+                if assembled_bytes.checked_add(new_len)? > MAX_ASSEMBLED_BYTES {
+                    return None;
+                }
                 let value_offset = u32::try_from(out.len()).ok()?;
                 endian.put_u32(&mut out[pos + 8..pos + 12], value_offset);
                 out.extend_from_slice(&entry.value);
@@ -837,6 +858,67 @@ mod tests {
         };
         small.extend(chunk(b"IEND", b""));
         source.bytes = small;
+        let mut scratch = Vec::new();
+        assert!(parse_ranges(&mut source, &mut scratch).is_none());
+        assert!(source.reads.iter().all(|(_, len)| *len <= 12));
+    }
+
+    #[test]
+    fn rejects_tiff_with_repeated_large_values() {
+        let entry_count = 20u16;
+        let value_len = MAX_VALUE_BYTES as u32;
+        let value_offset = 8 + 2 + u32::from(entry_count) * 12 + 4;
+        let mut tiff = Vec::new();
+        tiff.extend_from_slice(b"II\x2a\x00\x08\x00\x00\x00");
+        tiff.extend_from_slice(&entry_count.to_le_bytes());
+        for index in 0..entry_count {
+            let tag: u16 = if index == 0 { 0x010F } else { 0x0110 };
+            tiff.extend_from_slice(&tag.to_le_bytes());
+            tiff.extend_from_slice(&1u16.to_le_bytes());
+            tiff.extend_from_slice(&value_len.to_le_bytes());
+            tiff.extend_from_slice(&value_offset.to_le_bytes());
+        }
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        tiff.resize(value_offset as usize + value_len as usize, b'A');
+        let mut source = MemorySource {
+            bytes: tiff,
+            reads: Vec::new(),
+        };
+        let mut scratch = Vec::new();
+        assert!(parse_ranges(&mut source, &mut scratch).is_none());
+    }
+
+    #[test]
+    fn skips_webp_exif_chunk_over_limit() {
+        let huge = (MAX_ASSEMBLED_BYTES + 1) as u32;
+        let mut webp = Vec::new();
+        webp.extend_from_slice(b"RIFF");
+        webp.extend_from_slice(&0u32.to_le_bytes());
+        webp.extend_from_slice(b"WEBP");
+        webp.extend_from_slice(b"EXIF");
+        webp.extend_from_slice(&huge.to_le_bytes());
+        webp.resize(webp.len() + huge as usize + 1, 0);
+        let mut source = MemorySource {
+            bytes: webp,
+            reads: Vec::new(),
+        };
+        let mut scratch = Vec::new();
+        assert!(parse_ranges(&mut source, &mut scratch).is_none());
+        assert!(source.reads.iter().all(|(_, len)| *len <= 12));
+    }
+
+    #[test]
+    fn skips_png_metadata_chunk_over_limit() {
+        let huge = (MAX_ASSEMBLED_BYTES + 1) as u32;
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&huge.to_be_bytes());
+        png.extend_from_slice(b"tEXt");
+        png.resize(png.len() + huge as usize + 4, 0);
+        let mut source = MemorySource {
+            bytes: png,
+            reads: Vec::new(),
+        };
         let mut scratch = Vec::new();
         assert!(parse_ranges(&mut source, &mut scratch).is_none());
         assert!(source.reads.iter().all(|(_, len)| *len <= 12));

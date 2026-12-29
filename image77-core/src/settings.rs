@@ -77,8 +77,6 @@ pub struct Settings {
     pub cache_previews: bool,
     /// Whether previews are prepared recursively for folders below the open directory.
     pub cache_recursive: bool,
-    /// Whether the open folder root is indexed for EXIF search after user consent.
-    pub index_enabled: bool,
 }
 
 impl Default for Settings {
@@ -87,7 +85,6 @@ impl Default for Settings {
             language: LanguagePreference::System,
             cache_previews: true,
             cache_recursive: false,
-            index_enabled: false,
         }
     }
 }
@@ -103,7 +100,6 @@ impl Settings {
             language,
             cache_previews: database.load_cache_previews()?,
             cache_recursive: database.load_cache_recursive()?,
-            index_enabled: database.load_index_enabled()?,
         })
     }
 

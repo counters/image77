@@ -5,7 +5,9 @@
 //! on. Dates are stored as native `TIMESTAMP` strings; the optional UTC offset is stored as
 //! minutes. There is no `SET`/`ENUM`, so statuses and file kinds are small integers.
 
-use stoolap::{FromRow, ResultRow, Value};
+use std::path::{Component, Path, PathBuf};
+
+use stoolap::Value;
 
 use super::settings::DatabaseError;
 
@@ -24,7 +26,7 @@ pub const INDEX_KIND_RAW: u8 = 1;
 /// A file record collected during indexing, ready to be stored.
 #[derive(Clone, Debug)]
 pub struct IndexedFile {
-    /// Full file path.
+    /// Path relative to the owning root, using `/` separators.
     pub path: String,
     /// File name without its parent directory.
     pub name: String,
@@ -32,8 +34,8 @@ pub struct IndexedFile {
     pub kind: u8,
     /// File size in bytes.
     pub size: u64,
-    /// Last modification time as UTC `YYYY-MM-DD HH:MM:SS`, when the filesystem reports one.
-    pub modified_at: Option<String>,
+    /// Last modification time in nanoseconds since the Unix epoch, when available.
+    pub modified_ns: Option<i64>,
     /// Camera make, when present.
     pub make: Option<String>,
     /// Camera model, when present.
@@ -51,10 +53,34 @@ pub struct IndexedFile {
     pub error: Option<String>,
 }
 
+/// Minimal stored metadata used to detect unchanged files during incremental indexing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexedFileMeta {
+    /// Path relative to the owning root, using `/` separators.
+    pub path: String,
+    /// Stored file kind.
+    pub kind: u8,
+    /// File size in bytes.
+    pub size: u64,
+    /// Last modification time in nanoseconds since the Unix epoch, when known.
+    pub modified_ns: Option<i64>,
+}
+
+/// An indexing root covering an opened folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoveringRoot {
+    /// Root identifier.
+    pub root_id: i64,
+    /// Root path on disk.
+    pub root_path: String,
+    /// Opened folder relative to the root, using `/` separators (empty for the root itself).
+    pub relative_prefix: String,
+}
+
 /// A row returned by [`Database::search_index`].
 #[derive(Clone, Debug)]
 pub struct IndexFileRow {
-    /// Full file path.
+    /// Full path on disk, restored from the root path and the stored relative path.
     pub path: String,
     /// File name without its parent directory.
     pub name: String,
@@ -62,8 +88,8 @@ pub struct IndexFileRow {
     pub kind: u8,
     /// File size in bytes.
     pub size: u64,
-    /// Last modification time as Unix seconds, when known.
-    pub modified_unix_secs: Option<i64>,
+    /// Last modification time in nanoseconds since the Unix epoch, when known.
+    pub modified_ns: Option<i64>,
     /// Camera make, when present.
     pub make: Option<String>,
     /// Camera model, when present.
@@ -76,30 +102,6 @@ pub struct IndexFileRow {
     pub ai_generated: bool,
     /// Indexing status value.
     pub status: u8,
-}
-
-impl FromRow for IndexFileRow {
-    fn from_row(row: &ResultRow) -> stoolap::Result<Self> {
-        Ok(Self {
-            path: row.get::<String>(0)?,
-            name: row.get::<String>(1)?,
-            kind: row.get::<i64>(2)? as u8,
-            size: row.get::<i64>(3)? as u64,
-            modified_unix_secs: timestamp_to_unix(row.get_value(4)),
-            make: row_opt_string(row.get_value(5)),
-            model: row_opt_string(row.get_value(6)),
-            taken_at_unix_secs: timestamp_to_unix(row.get_value(7)),
-            taken_utc_offset_minutes: row
-                .get_value(8)
-                .and_then(Value::as_int64)
-                .map(|value| value as i32),
-            ai_generated: row
-                .get_value(9)
-                .and_then(Value::as_boolean)
-                .unwrap_or(false),
-            status: row.get::<i64>(10)? as u8,
-        })
-    }
 }
 
 fn row_opt_string(value: Option<&Value>) -> Option<String> {
@@ -131,26 +133,161 @@ pub(crate) fn normalize_key(text: &str) -> String {
     out
 }
 
+fn slash_relative_path(base: &Path, target: &Path) -> Option<String> {
+    let relative = target.strip_prefix(base).ok()?;
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Joins a stored root path with a `/`-separated relative path using native separators.
+fn join_root_path(root: &str, relative: &str) -> String {
+    let mut path = PathBuf::from(root);
+    for component in relative.split('/').filter(|part| !part.is_empty()) {
+        path.push(component);
+    }
+    path.to_string_lossy().into_owned()
+}
+
+/// Checks that `relative` is inside the folder `prefix` on a component boundary.
+fn matches_relative_prefix(relative: &str, prefix: &str) -> bool {
+    prefix.is_empty()
+        || relative
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 use crate::database::Database;
 
 impl Database {
-    /// Registers (or re-registers) `root` as an indexing root and clears its previously linked
-    /// files, returning the root id.
-    pub fn start_root_index(&self, root: &str) -> Result<i64, DatabaseError> {
+    /// Registers `root` as an indexing root without touching its files, returning the root id.
+    pub fn ensure_index_root(&self, root: &str) -> Result<i64, DatabaseError> {
         let root_id: i64 = self.inner.query_one(
             "INSERT INTO index_roots (path) VALUES ($1) \
              ON CONFLICT (path) DO UPDATE SET path = EXCLUDED.path \
              RETURNING id",
             (root,),
         )?;
-        self.inner.execute(
-            "DELETE FROM index_root_files WHERE root_id = $1",
-            (root_id,),
-        )?;
         Ok(root_id)
     }
 
-    /// Upserts one indexed file and links it to `root_id`.
+    /// Registers `root` and imports previously indexed nested roots into it.
+    pub fn add_index_root(&self, root: &str) -> Result<i64, DatabaseError> {
+        let root_id = self.ensure_index_root(root)?;
+        self.adopt_nested_roots(root_id, Path::new(root))?;
+        Ok(root_id)
+    }
+
+    fn adopt_nested_roots(&self, root_id: i64, root: &Path) -> Result<(), DatabaseError> {
+        let mut nested = Vec::new();
+        {
+            let mut rows = self.inner.query("SELECT id, path FROM index_roots", ())?;
+            while let Some(row) = rows.next() {
+                let row = row?;
+                let id = row.get::<i64>(0)?;
+                let path = row.get::<String>(1)?;
+                if id == root_id {
+                    continue;
+                }
+                let nested_path = Path::new(&path);
+                if nested_path != root && nested_path.starts_with(root) {
+                    nested.push((id, path));
+                }
+            }
+        }
+        for (nested_id, nested_path) in nested {
+            let Some(prefix) = slash_relative_path(root, Path::new(&nested_path)) else {
+                continue;
+            };
+            if prefix.is_empty() {
+                continue;
+            }
+            let mut files = Vec::new();
+            {
+                let mut rows = self.inner.query(
+                    "SELECT id, path FROM index_files WHERE root_id = $1",
+                    (nested_id,),
+                )?;
+                while let Some(row) = rows.next() {
+                    let row = row?;
+                    files.push((row.get::<i64>(0)?, row.get::<String>(1)?));
+                }
+            }
+            for (file_id, old_path) in files {
+                let new_path = format!("{prefix}/{old_path}");
+                self.inner.execute(
+                    "UPDATE index_files SET root_id = $1, path = $2 WHERE id = $3",
+                    (root_id, new_path.as_str(), file_id),
+                )?;
+            }
+            self.inner
+                .execute("DELETE FROM index_files WHERE root_id = $1", (nested_id,))?;
+            self.inner
+                .execute("DELETE FROM index_roots WHERE id = $1", (nested_id,))?;
+        }
+        Ok(())
+    }
+
+    /// Finds the deepest indexing root that is an ancestor of or equal to `path`.
+    pub fn covering_index_root(&self, path: &str) -> Result<Option<CoveringRoot>, DatabaseError> {
+        let target = Path::new(path);
+        let mut best: Option<(usize, CoveringRoot)> = None;
+        {
+            let mut rows = self.inner.query("SELECT id, path FROM index_roots", ())?;
+            while let Some(row) = rows.next() {
+                let row = row?;
+                let id = row.get::<i64>(0)?;
+                let root_path = row.get::<String>(1)?;
+                let root = Path::new(&root_path);
+                if !target.starts_with(root) {
+                    continue;
+                }
+                let Some(relative_prefix) = slash_relative_path(root, target) else {
+                    continue;
+                };
+                let depth = root.components().count();
+                let candidate = CoveringRoot {
+                    root_id: id,
+                    root_path,
+                    relative_prefix,
+                };
+                if best
+                    .as_ref()
+                    .is_none_or(|(best_depth, _)| depth > *best_depth)
+                {
+                    best = Some((depth, candidate));
+                }
+            }
+        }
+        Ok(best.map(|(_, root)| root))
+    }
+
+    /// Lists stored file metadata for incremental comparison of one root.
+    pub fn indexed_file_meta(&self, root_id: i64) -> Result<Vec<IndexedFileMeta>, DatabaseError> {
+        let mut rows = self.inner.query(
+            "SELECT path, kind, size, modified_ns FROM index_files WHERE root_id = $1",
+            (root_id,),
+        )?;
+        let mut files = Vec::new();
+        while let Some(row) = rows.next() {
+            let row = row?;
+            files.push(IndexedFileMeta {
+                path: row.get::<String>(0)?,
+                kind: row.get::<i64>(1)? as u8,
+                size: row.get::<i64>(2)? as u64,
+                modified_ns: row.get_value(3).and_then(Value::as_int64),
+            });
+        }
+        Ok(files)
+    }
+
+    /// Upserts one indexed file under `root_id`.
     pub fn upsert_indexed_file(
         &self,
         root_id: i64,
@@ -158,92 +295,136 @@ impl Database {
     ) -> Result<(), DatabaseError> {
         let make_id = self.resolve_make_id(file.make.as_deref())?;
         let model_id = self.resolve_model_id(make_id, file.model.as_deref())?;
-        let file_id: i64 = self.inner.query_one(
+        // Stoolap implements `Params` only for tuples up to arity 12, so `error` is stored by a
+        // separate update after the main upsert.
+        self.inner.execute(
             "INSERT INTO index_files \
-                 (path, name, kind, size, modified, make_id, model_id, taken_at, \
-                  taken_utc_offset_minutes, ai_generated, status, error) \
+                 (root_id, path, name, kind, size, modified_ns, make_id, model_id, taken_at, \
+                  taken_utc_offset_minutes, ai_generated, status) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
-             ON CONFLICT (path) DO UPDATE SET \
+             ON CONFLICT (root_id, path) DO UPDATE SET \
                  name = EXCLUDED.name, \
                  kind = EXCLUDED.kind, \
                  size = EXCLUDED.size, \
-                 modified = EXCLUDED.modified, \
+                 modified_ns = EXCLUDED.modified_ns, \
                  make_id = EXCLUDED.make_id, \
                  model_id = EXCLUDED.model_id, \
                  taken_at = EXCLUDED.taken_at, \
                  taken_utc_offset_minutes = EXCLUDED.taken_utc_offset_minutes, \
                  ai_generated = EXCLUDED.ai_generated, \
                  status = EXCLUDED.status, \
-                 error = EXCLUDED.error \
-             RETURNING id",
+                 error = NULL",
             (
+                root_id,
                 &file.path,
                 &file.name,
                 file.kind as i64,
                 file.size as i64,
-                file.modified_at.as_deref(),
+                file.modified_ns,
                 make_id,
                 model_id,
                 file.taken_at.as_deref(),
                 file.taken_utc_offset_minutes.map(|value| value as i64),
                 file.ai_generated,
                 file.status as i64,
-                file.error.as_deref(),
             ),
         )?;
+        if let Some(error) = file.error.as_deref() {
+            self.inner.execute(
+                "UPDATE index_files SET error = $3 WHERE root_id = $1 AND path = $2",
+                (root_id, &file.path, error),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Deletes one file of `root_id` by its relative path.
+    pub fn delete_indexed_file(
+        &self,
+        root_id: i64,
+        relative_path: &str,
+    ) -> Result<(), DatabaseError> {
         self.inner.execute(
-            "INSERT INTO index_root_files (root_id, file_id) VALUES ($1, $2) \
-             ON CONFLICT (root_id, file_id) DO NOTHING",
-            (root_id, file_id),
+            "DELETE FROM index_files WHERE root_id = $1 AND path = $2",
+            (root_id, relative_path),
         )?;
         Ok(())
     }
 
-    /// Removes indexed files no longer linked to `root` after a re-index finishes.
-    pub fn finish_root_index(&self, root_id: i64) -> Result<(), DatabaseError> {
-        self.inner.execute(
-            "DELETE FROM index_files \
-             WHERE NOT EXISTS ( \
-                 SELECT 1 FROM index_root_files rf \
-                 WHERE rf.file_id = index_files.id AND rf.root_id = $1)",
-            (root_id,),
-        )?;
-        Ok(())
-    }
-
-    /// Searches indexed files belonging to `root` by base parameters.
+    /// Searches indexed files of `root_id` inside `prefix` by search criteria.
     ///
-    /// A `None` parameter means unconstrained. `make`/`model` are matched against normalized
-    /// dictionary keys, so `Canon EOS R5` matches `canon eos r5`.
+    /// An empty query (no criteria) returns no rows. `make`/`model` are matched against
+    /// normalized dictionary keys, so `Canon EOS R5` matches `canon eos r5`; unknown values
+    /// return no rows instead of ignoring the filter. `prefix` is a component-wise relative
+    /// folder prefix.
     pub fn search_index(
         &self,
-        root: &str,
+        root_id: i64,
+        prefix: &str,
         make: Option<&str>,
         model: Option<&str>,
         ai_generated: Option<bool>,
     ) -> Result<Vec<IndexFileRow>, DatabaseError> {
-        let make_id = make.map(|text| self.find_make_id(text)).transpose()?;
-        let model_id = model.map(|text| self.find_model_id(text)).transpose()?;
+        if make.is_none() && model.is_none() && ai_generated.is_none() {
+            return Ok(Vec::new());
+        }
+        let make_id = match make {
+            Some(text) => match self.find_make_id(text)? {
+                Some(id) => Some(id),
+                None => return Ok(Vec::new()),
+            },
+            None => None,
+        };
+        let model_id = match model {
+            Some(text) => match self.find_model_id(text)? {
+                Some(id) => Some(id),
+                None => return Ok(Vec::new()),
+            },
+            None => None,
+        };
 
         let rows = self.inner.query(
-            "SELECT f.path, f.name, f.kind, f.size, f.modified, m.name, mo.name, \
+            "SELECT r.path, f.path, f.name, f.kind, f.size, f.modified_ns, m.name, mo.name, \
                  f.taken_at, f.taken_utc_offset_minutes, f.ai_generated, f.status \
              FROM index_files f \
-             JOIN index_root_files rf ON rf.file_id = f.id \
-             JOIN index_roots r ON r.id = rf.root_id \
+             JOIN index_roots r ON r.id = f.root_id \
              LEFT JOIN index_makes m ON m.id = f.make_id \
              LEFT JOIN index_models mo ON mo.id = f.model_id \
-             WHERE r.path = $1 \
+             WHERE f.root_id = $1 \
                AND ($2 IS NULL OR f.make_id = $2) \
                AND ($3 IS NULL OR f.model_id = $3) \
                AND ($4 IS NULL OR f.ai_generated = $4) \
              ORDER BY f.name, f.path",
-            (root, make_id, model_id, ai_generated),
+            (root_id, make_id, model_id, ai_generated),
         )?;
+        let prefix = prefix.trim_matches('/');
         let mut results = Vec::new();
         for row in rows {
             let row = row?;
-            results.push(IndexFileRow::from_row(&row)?);
+            let root_path: String = row.get(0)?;
+            let relative_path: String = row.get(1)?;
+            if !matches_relative_prefix(&relative_path, prefix) {
+                continue;
+            }
+            results.push(IndexFileRow {
+                path: join_root_path(&root_path, &relative_path),
+                name: row.get::<String>(2)?,
+                kind: row.get::<i64>(3)? as u8,
+                size: row.get::<i64>(4)? as u64,
+                modified_ns: row.get_value(5).and_then(Value::as_int64),
+                make: row_opt_string(row.get_value(6)),
+                model: row_opt_string(row.get_value(7)),
+                taken_at_unix_secs: timestamp_to_unix(row.get_value(8)),
+                taken_utc_offset_minutes: row
+                    .get_value(9)
+                    .and_then(Value::as_int64)
+                    .map(|value| value as i32),
+                ai_generated: row
+                    .get_value(10)
+                    .and_then(Value::as_boolean)
+                    .unwrap_or(false),
+                status: row.get::<i64>(11)? as u8,
+            });
         }
         Ok(results)
     }
@@ -313,17 +494,30 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     fn db() -> Database {
         Database::open_in_memory().unwrap()
     }
 
-    fn indexed_file(path: &str) -> IndexedFile {
+    fn full(root: &str, relative: &str) -> String {
+        let mut path = PathBuf::from(root);
+        for component in relative.split('/') {
+            path.push(component);
+        }
+        path.to_string_lossy().into_owned()
+    }
+
+    fn indexed_file(relative_path: &str) -> IndexedFile {
         IndexedFile {
-            path: path.to_string(),
-            name: path.rsplit('/').next().unwrap_or(path).to_string(),
+            path: relative_path.to_string(),
+            name: relative_path
+                .rsplit('/')
+                .next()
+                .unwrap_or(relative_path)
+                .to_string(),
             kind: INDEX_KIND_IMAGE,
             size: 1234,
-            modified_at: Some("2024-01-01 00:00:00".to_string()),
+            modified_ns: Some(1_704_067_200_000_000_000),
             make: Some("Canon".to_string()),
             model: Some("EOS R5".to_string()),
             taken_at: Some("2024-05-07 08:09:10".to_string()),
@@ -337,93 +531,180 @@ mod tests {
     #[test]
     fn root_lifecycle_and_upsert() {
         let db = db();
-        let root_id = db.start_root_index("/photos").unwrap();
+        let root_id = db.ensure_index_root("/photos").unwrap();
         assert!(root_id > 0);
-        // Re-registering the same root keeps the same id.
-        assert_eq!(db.start_root_index("/photos").unwrap(), root_id);
+        assert_eq!(db.add_index_root("/photos").unwrap(), root_id);
 
-        let mut file = indexed_file("/photos/a.jpg");
+        let mut file = indexed_file("sub/a.jpg");
         db.upsert_indexed_file(root_id, &file).unwrap();
 
-        // Same path upsert replaces the record.
+        // Same relative path upsert replaces the record.
         file.status = INDEX_STATUS_NO_METADATA;
         db.upsert_indexed_file(root_id, &file).unwrap();
 
-        let results = db.search_index("/photos", None, None, None).unwrap();
+        let results = db
+            .search_index(root_id, "", Some("canon"), None, None)
+            .unwrap();
         assert_eq!(results.len(), 1);
+        assert_eq!(results[0].path, full("/photos", "sub/a.jpg"));
+        assert_eq!(results[0].name, "a.jpg");
         assert_eq!(results[0].status, INDEX_STATUS_NO_METADATA);
         assert_eq!(results[0].make.as_deref(), Some("Canon"));
         assert_eq!(results[0].model.as_deref(), Some("EOS R5"));
         assert_eq!(results[0].taken_at_unix_secs, Some(1_715_069_350));
         assert_eq!(results[0].taken_utc_offset_minutes, Some(180));
+        assert_eq!(results[0].modified_ns, Some(1_704_067_200_000_000_000));
     }
 
     #[test]
-    fn reindex_replaces_root_files() {
+    fn delete_and_search_are_scoped_to_root_and_prefix() {
         let db = db();
-        let root_id = db.start_root_index("/photos").unwrap();
-        db.upsert_indexed_file(root_id, &indexed_file("/photos/a.jpg"))
-            .unwrap();
-        db.upsert_indexed_file(root_id, &indexed_file("/photos/b.jpg"))
-            .unwrap();
+        let root_id = db.ensure_index_root("/photos").unwrap();
+        for path in ["a/x.jpg", "a/z.jpg", "ab/y.jpg", "b.jpg"] {
+            db.upsert_indexed_file(root_id, &indexed_file(path))
+                .unwrap();
+        }
+        db.delete_indexed_file(root_id, "b.jpg").unwrap();
 
-        let same_root = db.start_root_index("/photos").unwrap();
-        assert_eq!(same_root, root_id);
-        db.upsert_indexed_file(root_id, &indexed_file("/photos/a.jpg"))
+        let all = db
+            .search_index(root_id, "", Some("canon"), None, None)
             .unwrap();
-        db.finish_root_index(root_id).unwrap();
+        assert_eq!(all.len(), 3);
 
-        let results = db.search_index("/photos", None, None, None).unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].name, "a.jpg");
+        let scoped = db
+            .search_index(root_id, "a", Some("canon"), None, None)
+            .unwrap();
+        let paths: Vec<&str> = scoped.iter().map(|row| row.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [full("/photos", "a/x.jpg"), full("/photos", "a/z.jpg")]
+        );
+
+        let other_root = db.ensure_index_root("/other").unwrap();
+        db.upsert_indexed_file(other_root, &indexed_file("b.jpg"))
+            .unwrap();
+        db.delete_indexed_file(root_id, "a/x.jpg").unwrap();
+        let other = db
+            .search_index(other_root, "", Some("canon"), None, None)
+            .unwrap();
+        assert_eq!(other.len(), 1);
+        assert_eq!(other[0].path, full("/other", "b.jpg"));
     }
 
     #[test]
-    fn search_filters_by_make_model_and_ai() {
+    fn search_filters_and_empty_criteria() {
         let db = db();
-        let root_id = db.start_root_index("/photos").unwrap();
-        let canon = indexed_file("/photos/canon.jpg");
+        let root_id = db.ensure_index_root("/photos").unwrap();
+        let canon = indexed_file("canon.jpg");
         let nikon = IndexedFile {
             make: Some("Nikon".to_string()),
             model: Some("Z9".to_string()),
             ai_generated: true,
             status: INDEX_STATUS_INDEXED,
-            ..indexed_file("/photos/nikon.jpg")
+            ..indexed_file("nikon.jpg")
         };
         let nomake = IndexedFile {
             make: None,
             model: None,
-            ..indexed_file("/photos/none.jpg")
+            ..indexed_file("none.jpg")
         };
         db.upsert_indexed_file(root_id, &canon).unwrap();
         db.upsert_indexed_file(root_id, &nikon).unwrap();
         db.upsert_indexed_file(root_id, &nomake).unwrap();
 
+        assert!(
+            db.search_index(root_id, "", None, None, None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.search_index(root_id, "", Some("Nikon"), None, None)
+                .unwrap()
+                .len()
+                == 1
+        );
+        assert!(
+            db.search_index(root_id, "", Some("can"), None, None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.search_index(root_id, "", Some(""), None, None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.search_index(root_id, "", None, Some("unknown"), None)
+                .unwrap()
+                .is_empty()
+        );
+
         let by_make = db
-            .search_index("/photos", Some("canon"), None, None)
+            .search_index(root_id, "", Some("canon"), None, None)
             .unwrap();
         assert_eq!(by_make.len(), 1);
         assert_eq!(by_make[0].name, "canon.jpg");
 
-        let by_model = db.search_index("/photos", None, Some("z9"), None).unwrap();
+        let by_model = db
+            .search_index(root_id, "", None, Some("z9"), None)
+            .unwrap();
         assert_eq!(by_model.len(), 1);
         assert_eq!(by_model[0].name, "nikon.jpg");
 
-        let by_ai = db.search_index("/photos", None, None, Some(true)).unwrap();
+        let by_ai = db
+            .search_index(root_id, "", None, None, Some(true))
+            .unwrap();
         assert_eq!(by_ai.len(), 1);
         assert_eq!(by_ai[0].name, "nikon.jpg");
+    }
 
-        let empty_make = db.search_index("/photos", Some(""), None, None).unwrap();
-        assert_eq!(empty_make.len(), 3);
-
-        let all = db.search_index("/photos", None, None, None).unwrap();
-        assert_eq!(all.len(), 3);
-
-        let other_root = db.start_root_index("/other").unwrap();
-        db.upsert_indexed_file(other_root, &indexed_file("/other/x.jpg"))
+    #[test]
+    fn add_root_imports_nested_roots_and_covering_lookup() {
+        let db = db();
+        let nested_id = db.ensure_index_root("/photos/trip").unwrap();
+        db.upsert_indexed_file(nested_id, &indexed_file("day/a.jpg"))
             .unwrap();
-        let scoped = db.search_index("/photos", None, None, None).unwrap();
-        assert_eq!(scoped.len(), 3);
+
+        let parent_id = db.add_index_root("/photos").unwrap();
+        assert_ne!(parent_id, nested_id);
+        let rows = db
+            .search_index(parent_id, "", Some("canon"), None, None)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].path, full("/photos", "trip/day/a.jpg"));
+
+        let exact = db.covering_index_root("/photos").unwrap().unwrap();
+        assert_eq!(exact.root_id, parent_id);
+        assert_eq!(exact.relative_prefix, "");
+
+        let sub = db.covering_index_root("/photos/trip").unwrap().unwrap();
+        assert_eq!(sub.root_id, parent_id);
+        assert_eq!(sub.relative_prefix, "trip");
+
+        let deep = db.covering_index_root("/photos/trip/day").unwrap().unwrap();
+        assert_eq!(deep.relative_prefix, "trip/day");
+
+        assert!(db.covering_index_root("/photos2").unwrap().is_none());
+
+        // Re-registering the same root keeps files intact.
+        assert_eq!(db.add_index_root("/photos").unwrap(), parent_id);
+        let rows = db
+            .search_index(parent_id, "trip", Some("canon"), None, None)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+
+    #[test]
+    fn indexed_file_meta_lists_incremental_fields() {
+        let db = db();
+        let root_id = db.ensure_index_root("/photos").unwrap();
+        db.upsert_indexed_file(root_id, &indexed_file("a.jpg"))
+            .unwrap();
+        let meta = db.indexed_file_meta(root_id).unwrap();
+        assert_eq!(meta.len(), 1);
+        assert_eq!(meta[0].path, "a.jpg");
+        assert_eq!(meta[0].size, 1234);
+        assert_eq!(meta[0].modified_ns, Some(1_704_067_200_000_000_000));
     }
 
     #[test]

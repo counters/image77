@@ -671,3 +671,410 @@ fn changing_preview_cache_root_resyncs_previews_into_the_new_store() {
     );
     assert!(bc7_pack(&old_cache, &folder).exists());
 }
+
+fn indexed_record(root: &Path, file: &Path, make: &str) -> image77_storage::IndexedFile {
+    let relative = file
+        .strip_prefix(root)
+        .expect("file must be inside root")
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/");
+    let metadata = std::fs::metadata(file).unwrap();
+    let stamp = file_stamp(metadata.modified().ok(), metadata.len()).unwrap();
+    image77_storage::IndexedFile {
+        path: relative,
+        name: file.file_name().unwrap().to_string_lossy().into_owned(),
+        kind: image77_storage::INDEX_KIND_IMAGE,
+        size: stamp.size,
+        modified_ns: Some(stamp.mtime_ns),
+        make: Some(make.into()),
+        model: Some("Test".into()),
+        taken_at: None,
+        taken_utc_offset_minutes: None,
+        ai_generated: false,
+        status: image77_storage::INDEX_STATUS_INDEXED,
+        error: None,
+    }
+}
+
+fn search_state(cache: &Path, database: &Database, root: &Path, make: &str) -> State {
+    let mut state = cached_state(cache);
+    state.database = Some(database.clone());
+    let _ = state.session.choose_folder(root.to_path_buf());
+    state.session.search_form.make = make.to_owned();
+    state.session.submit_search(database).unwrap();
+    state
+}
+
+fn wait_for_previews(rt: &mut Runtime<State>, paths: &[PathBuf]) {
+    wait_until(rt, |state| {
+        paths
+            .iter()
+            .all(|path| state.previews.get(path).is_some_and(|entry| entry.done))
+    });
+}
+
+fn assert_uniform_pixels(image: &rune::Image, expected: [u8; 4]) {
+    let (_, _, rgba) = image.pixels().to_rgba().expect("decoded RGBA8 pixels");
+    assert!(
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == expected),
+        "unexpected preview pixels"
+    );
+}
+
+fn write_small_pack(
+    store: &Store,
+    folder: &Path,
+    name: &str,
+    stamp: FileStamp,
+    color: [u8; 4],
+) -> PathBuf {
+    store
+        .upsert(
+            folder,
+            PreviewFormat::Rgba8,
+            BUCKET_PX,
+            &[NewEntry {
+                name: name.into(),
+                stamp,
+                source_size: [40, 20],
+                width: 2,
+                height: 2,
+                data: color.repeat(4).into(),
+            }],
+        )
+        .unwrap();
+    store.pack_path(folder, PreviewFormat::Rgba8, BUCKET_PX)
+}
+
+#[test]
+fn search_previews_read_parent_packs_without_writing() {
+    let dir = TempDir::new("search-readonly");
+    let root = dir.dir("photos");
+    let folder_a = dir.dir("photos/a");
+    let folder_b = dir.dir("photos/b");
+    let folder_c = dir.dir("photos/c");
+    let cache = dir.join("cache");
+    let file_a = folder_a.join("photo.png");
+    let file_b = folder_b.join("photo.png");
+    let file_c = folder_c.join("photo.png");
+    std::fs::write(&file_a, solid_png(12, 8, [10, 20, 30, 255])).unwrap();
+    std::fs::write(&file_b, solid_png(12, 8, [40, 50, 60, 255])).unwrap();
+    std::fs::write(&file_c, solid_png(12, 8, [70, 80, 90, 255])).unwrap();
+    let store = Store::new(&cache);
+    let pack_a = write_small_pack(
+        &store,
+        &folder_a,
+        "photo.png",
+        file_info(&file_a).0,
+        [255, 0, 0, 255],
+    );
+    let pack_b = write_small_pack(
+        &store,
+        &folder_b,
+        "photo.png",
+        file_info(&file_b).0,
+        [0, 0, 255, 255],
+    );
+    let bytes_a = std::fs::read(&pack_a).unwrap();
+    let bytes_b = std::fs::read(&pack_b).unwrap();
+
+    let database = Database::open_in_memory().unwrap();
+    let root_id = database.add_index_root(&root.to_string_lossy()).unwrap();
+    for file in [&file_a, &file_b, &file_c] {
+        database
+            .upsert_indexed_file(root_id, &indexed_record(&root, file, "Canon"))
+            .unwrap();
+    }
+
+    let state = search_state(&cache, &database, &root, "Canon");
+    let mut rt = runtime(state);
+    wait_for_previews(&mut rt, &[file_a.clone(), file_b.clone(), file_c.clone()]);
+    std::thread::sleep(Duration::from_millis(60));
+    rt.frame(0.0);
+
+    let preview_a = &rt.state.previews[&file_a];
+    let preview_b = &rt.state.previews[&file_b];
+    let preview_c = &rt.state.previews[&file_c];
+    assert!(preview_a.image.is_ready());
+    assert!(preview_b.image.is_ready());
+    assert!(preview_c.image.is_ready());
+    assert_eq!(preview_a.image.intrinsic_size(), Some([2.0, 2.0]));
+    assert_eq!(preview_b.image.intrinsic_size(), Some([2.0, 2.0]));
+    assert_uniform_pixels(&preview_a.image, [255, 0, 0, 255]);
+    assert_uniform_pixels(&preview_b.image, [0, 0, 255, 255]);
+    assert_ne!(preview_c.image.intrinsic_size(), Some([2.0, 2.0]));
+
+    assert_eq!(std::fs::read(&pack_a).unwrap(), bytes_a);
+    assert_eq!(std::fs::read(&pack_b).unwrap(), bytes_b);
+    for folder in [&folder_a, &folder_b, &folder_c] {
+        assert!(
+            !store
+                .pack_path(folder, PreviewFormat::Bc7, BUCKET_PX)
+                .exists()
+        );
+    }
+    assert!(
+        !store
+            .pack_path(&folder_c, PreviewFormat::Rgba8, BUCKET_PX)
+            .exists()
+    );
+}
+
+#[test]
+fn search_uses_exact_index_mtime_to_hit_existing_folder_cache() {
+    let dir = TempDir::new("search-exact-stamp");
+    let folder = dir.dir("photos");
+    let cache = dir.join("cache");
+    let image = folder.join("photo.png");
+    std::fs::write(&image, solid_png(16, 10, [200, 60, 40, 255])).unwrap();
+    let store = Store::new(&cache);
+
+    let mut state = cached_state(&cache);
+    let request = state.session.choose_folder(folder.clone()).unwrap();
+    let contents = image77_core::directory::read_folder(&folder).unwrap();
+    assert!(
+        state
+            .session
+            .apply_folder_result(&folder, request.request_id, Ok(contents))
+    );
+    let mut rt = runtime(state);
+    wait_until(&mut rt, |state| {
+        state
+            .previews
+            .get(&image)
+            .is_some_and(|entry| entry.done && entry.image.is_ready())
+            && store
+                .open(&folder, PreviewFormat::Bc7, BUCKET_PX)
+                .ok()
+                .flatten()
+                .is_some()
+    });
+    drop(rt);
+
+    let (original_stamp, modified) = file_info(&image);
+    let pack_path = store.pack_path(&folder, PreviewFormat::Bc7, BUCKET_PX);
+    let pack_bytes = std::fs::read(&pack_path).unwrap();
+
+    // Keep the exact stamp but corrupt the source: only a cache hit can stay ready.
+    std::fs::write(&image, vec![0u8; original_stamp.size as usize]).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&image)
+        .unwrap();
+    file.set_times(FileTimes::new().set_modified(modified))
+        .unwrap();
+    drop(file);
+    assert_eq!(file_info(&image).0, original_stamp);
+
+    let database = Database::open_in_memory().unwrap();
+    let root_id = database.add_index_root(&folder.to_string_lossy()).unwrap();
+    database
+        .upsert_indexed_file(root_id, &indexed_record(&folder, &image, "Canon"))
+        .unwrap();
+    let state = search_state(&cache, &database, &folder, "Canon");
+    let search_file = state
+        .session
+        .browser
+        .current_files()
+        .unwrap()
+        .iter()
+        .find(|file| file.path == image)
+        .expect("indexed file in search results")
+        .clone();
+    assert_eq!(
+        file_stamp(search_file.modified, search_file.size),
+        Some(original_stamp)
+    );
+    let mut rt = runtime(state);
+    wait_for_previews(&mut rt, std::slice::from_ref(&image));
+    let preview = &rt.state.previews[&image];
+    assert!(
+        preview.image.is_ready(),
+        "cache hit must not decode the corrupted source: {:?}",
+        preview.image.error()
+    );
+    assert_eq!(preview.image.intrinsic_size(), Some([16.0, 10.0]));
+
+    std::thread::sleep(Duration::from_millis(60));
+    rt.frame(0.0);
+    assert_eq!(std::fs::read(&pack_path).unwrap(), pack_bytes);
+}
+
+#[test]
+fn search_previews_limit_how_many_packs_are_opened() {
+    let dir = TempDir::new("search-limit");
+    let root = dir.dir("photos");
+    let cache = dir.join("cache");
+    let store = Store::new(&cache);
+    let database = Database::open_in_memory().unwrap();
+    let root_id = database.add_index_root(&root.to_string_lossy()).unwrap();
+
+    let mut files = Vec::new();
+    let mut pack_paths = Vec::new();
+    for index in 0..33u8 {
+        let folder = dir.dir(&format!("photos/d{index:02}"));
+        let image = folder.join("photo.png");
+        std::fs::write(&image, solid_png(12, 8, [index, 0, 0, 255])).unwrap();
+        database
+            .upsert_indexed_file(root_id, &indexed_record(&root, &image, "Canon"))
+            .unwrap();
+        let pack = write_small_pack(
+            &store,
+            &folder,
+            "photo.png",
+            file_info(&image).0,
+            [index.saturating_add(100), 0, 0, 255],
+        );
+        pack_paths.push((
+            pack,
+            std::fs::read(store.pack_path(&folder, PreviewFormat::Rgba8, BUCKET_PX)).unwrap(),
+        ));
+        files.push(image);
+    }
+
+    let state = search_state(&cache, &database, &root, "Canon");
+    let mut rt = runtime(state);
+    wait_for_previews(&mut rt, &files);
+
+    let cached_count = files
+        .iter()
+        .filter(|path| rt.state.previews[*path].image.intrinsic_size() == Some([2.0, 2.0]))
+        .count();
+    assert_eq!(cached_count, 32);
+    let direct = &rt.state.previews[files.last().unwrap()];
+    assert!(direct.image.is_ready());
+    assert_ne!(direct.image.intrinsic_size(), Some([2.0, 2.0]));
+
+    std::thread::sleep(Duration::from_millis(60));
+    rt.frame(0.0);
+    for (pack, bytes) in &pack_paths {
+        assert_eq!(&std::fs::read(pack).unwrap(), bytes);
+    }
+    let last_folder = files.last().unwrap().parent().unwrap();
+    assert!(
+        !store
+            .pack_path(last_folder, PreviewFormat::Bc7, BUCKET_PX)
+            .exists()
+    );
+}
+
+#[test]
+fn search_does_not_start_recursive_cache() {
+    let dir = TempDir::new("search-recursive");
+    let root = dir.dir("photos");
+    let sub = dir.dir("photos/sub");
+    let cache = dir.join("cache");
+    let image = root.join("photo.png");
+    let nested = sub.join("nested.png");
+    std::fs::write(&image, solid_png(10, 8, [20, 40, 60, 255])).unwrap();
+    std::fs::write(&nested, solid_png(10, 8, [60, 40, 20, 255])).unwrap();
+    let database = Database::open_in_memory().unwrap();
+    let root_id = database.add_index_root(&root.to_string_lossy()).unwrap();
+    database
+        .upsert_indexed_file(root_id, &indexed_record(&root, &image, "Canon"))
+        .unwrap();
+    let store = Store::new(&cache);
+
+    let mut state = cached_state(&cache);
+    state.session.settings.cache_recursive = true;
+    state.database = Some(database.clone());
+    let _ = state.session.choose_folder(root.clone());
+    state.session.search_form.make = "Canon".into();
+    state.session.submit_search(&database).unwrap();
+    let mut rt = runtime(state);
+    wait_for_previews(&mut rt, std::slice::from_ref(&image));
+    std::thread::sleep(Duration::from_millis(120));
+    rt.frame(0.0);
+
+    assert!(
+        !store
+            .pack_path(&sub, PreviewFormat::Bc7, BUCKET_PX)
+            .exists()
+    );
+    assert!(
+        !store
+            .pack_path(&sub, PreviewFormat::Rgba8, BUCKET_PX)
+            .exists()
+    );
+}
+
+#[test]
+fn search_reuses_preview_already_loaded_in_memory() {
+    let dir = TempDir::new("search-memory");
+    let folder = dir.dir("photos");
+    let cache = dir.join("cache");
+    let image = folder.join("photo.png");
+    std::fs::write(&image, solid_png(12, 8, [15, 90, 210, 255])).unwrap();
+    let store = Store::new(&cache);
+    let database = Database::open_in_memory().unwrap();
+    let root_id = database.add_index_root(&folder.to_string_lossy()).unwrap();
+    database
+        .upsert_indexed_file(root_id, &indexed_record(&folder, &image, "Canon"))
+        .unwrap();
+    let (stamp, modified) = file_info(&image);
+
+    let mut state = cached_state(&cache);
+    state.database = Some(database.clone());
+    let request = state.session.choose_folder(folder.clone()).unwrap();
+    let contents = image77_core::directory::read_folder(&folder).unwrap();
+    assert!(
+        state
+            .session
+            .apply_folder_result(&folder, request.request_id, Ok(contents))
+    );
+    let mut rt = runtime(state);
+    wait_until(&mut rt, |state| {
+        state
+            .previews
+            .get(&image)
+            .is_some_and(|entry| entry.done && entry.image.is_ready())
+            && store
+                .open(&folder, PreviewFormat::Bc7, BUCKET_PX)
+                .ok()
+                .flatten()
+                .is_some()
+    });
+
+    // Remove the on-disk cache and corrupt the source with its stamp preserved. Only the
+    // in-memory preview can keep the search result ready.
+    for format in [PreviewFormat::Bc7, PreviewFormat::Rgba8] {
+        let path = store.pack_path(&folder, format, BUCKET_PX);
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    std::fs::write(&image, vec![0u8; stamp.size as usize]).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&image)
+        .unwrap();
+    file.set_times(FileTimes::new().set_modified(modified))
+        .unwrap();
+    drop(file);
+    assert_eq!(file_info(&image).0, stamp);
+
+    rt.state.session.search_form.make = "Canon".into();
+    rt.state.session.submit_search(&database).unwrap();
+    rt.frame(0.0);
+    rt.frame(0.0);
+    let preview = &rt.state.previews[&image];
+    assert!(preview.done);
+    assert!(
+        preview.image.is_ready(),
+        "in-memory preview must be reused: {:?}",
+        preview.image.error()
+    );
+    assert_eq!(preview.image.intrinsic_size(), Some([12.0, 8.0]));
+    std::thread::sleep(Duration::from_millis(60));
+    rt.frame(0.0);
+    assert!(
+        !store
+            .pack_path(&folder, PreviewFormat::Bc7, BUCKET_PX)
+            .exists()
+    );
+}
