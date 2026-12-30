@@ -1,10 +1,10 @@
-//! Application header with the main hamburger menu and current folder path.
+//! Application header with the main hamburger menu.
 
 use rune::tok::{self, type_};
 use rune::{El, Icon, Tx, row, text, text_static};
 use rune_kit::{Button, Kit, Menu, MenuItem};
 
-use crate::app::{HEADER_H, State, open_about, open_settings, request_folder};
+use crate::app::{HEADER_H, State, open_about, open_settings, open_start, request_folder};
 use crate::view::components::error_color;
 
 const MENU_ICON: Icon = Icon {
@@ -24,6 +24,11 @@ pub(crate) fn header(s: &State, t: &tok::Theme, dark: bool) -> (El, Vec<El>) {
         .label_static("Menu");
     let menu = Menu::new("main-menu")
         .trigger(trigger)
+        .item(
+            MenuItem::new("Start screen")
+                .key("menu-start-screen")
+                .on_select(open_start),
+        )
         .item(
             MenuItem::new("Change folder")
                 .key("menu-change-folder")
@@ -47,29 +52,6 @@ pub(crate) fn header(s: &State, t: &tok::Theme, dark: bool) -> (El, Vec<El>) {
         .on_close(|state: &mut State| state.menu_open = false)
         .build(&kit, &mut layer);
 
-    let current_dir = s
-        .session
-        .browser
-        .current_node()
-        .map(|node| node.path.as_path())
-        .or(s.session.browser.selected.as_deref());
-    let path = match current_dir {
-        Some(root) => text(format_args!("{}", root.display()))
-            .key("selected-path")
-            .grow(1.0)
-            .min_w(0.0)
-            .font(type_::BODY)
-            .color(t.text_secondary)
-            .truncate_middle()
-            .selectable(true),
-        None => text_static("Image77")
-            .key("selected-path")
-            .grow(1.0)
-            .min_w(0.0)
-            .font(type_::TITLE)
-            .color(t.text),
-    };
-
     let mut bar = row()
         .key("app-header")
         .role("banner")
@@ -81,7 +63,15 @@ pub(crate) fn header(s: &State, t: &tok::Theme, dark: bool) -> (El, Vec<El>) {
         .fill(t.card)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .child(menu)
-        .child(path);
+        .child(
+            text_static("Image77")
+                .key("app-title")
+                .grow(1.0)
+                .min_w(0.0)
+                .font(type_::TITLE)
+                .color(t.text)
+                .truncate(),
+        );
 
     if let Some(error) = &s.session.browser.error {
         bar = bar.child(

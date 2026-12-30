@@ -26,6 +26,7 @@ pub fn directory_tree(s: &State, t: &tok::Theme, dark: bool) -> El {
         .fill(t.card)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .scroll(ScrollSpec::default())
+        .child(super::current_path::current_path(s, t))
         .child(tabs::tabs(s, t, dark))
         .child(content)
 }

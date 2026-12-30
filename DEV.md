@@ -12,6 +12,7 @@ cargo test --workspace --locked --all-targets
 
 ```sh
 cargo run
+cargo run --  --theme dark
 cargo run -p image77-gui --bin image77
 ```
 

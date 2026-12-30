@@ -17,20 +17,28 @@ use crate::app::{AuxScreen, State};
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
+    if s.aux_screen.is_none() && s.session.browser.selected.is_some() && s.session.viewer.is_some()
+    {
+        let window_size = cx.window_size();
+        return col()
+            .key("app-root")
+            .w_full()
+            .h_full()
+            .min_h(0.0)
+            .fill(t.bg)
+            .child(viewer::viewer(s, &t, dark, window_size));
+    }
+
     let (header, layer) = header::header(s, &t, dark);
     let screen = match s.aux_screen {
         Some(AuxScreen::Settings) => settings::settings_screen(s, &t, dark),
         Some(AuxScreen::About) => about::about_screen(s, &t, dark),
-        None => match (&s.session.browser.selected, &s.session.viewer) {
-            (Some(_), Some(_)) => {
-                let window_size = cx.window_size();
-                viewer::viewer(s, &t, dark, window_size)
-            }
-            (Some(_), None) => {
+        None => match &s.session.browser.selected {
+            Some(_) => {
                 let scale = cx.env().scale;
                 browser::browser(s, &t, dark, scale)
             }
-            (None, _) => start::start_screen(s, &t, dark),
+            None => start::start_screen(s, &t, dark),
         },
     };
     let mut root = col()

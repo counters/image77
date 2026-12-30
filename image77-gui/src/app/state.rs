@@ -26,7 +26,7 @@ pub(crate) fn viewer_image_box(window_size: (f32, f32)) -> [f32; 2] {
     let available = VIEWER_IMAGE_PADDING * 2.0;
     [
         (window_size.0 - VIEWER_PANEL_W - available).max(120.0),
-        (window_size.1 - HEADER_H - available).max(100.0),
+        (window_size.1 - available).max(100.0),
     ]
 }
 

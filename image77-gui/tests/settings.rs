@@ -58,8 +58,11 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
 }
 
 fn open_menu(rt: &mut Runtime<State>) {
-    tap(rt, "main-menu-trigger");
+    if !rt.state.menu_open {
+        tap(rt, "main-menu-trigger");
+    }
     assert!(rt.state.menu_open);
+    assert!(rt.find("menu-start-screen").is_some());
     assert!(rt.find("menu-change-folder").is_some());
     assert!(rt.find("menu-settings").is_some());
     assert!(rt.find("menu-about").is_some());
@@ -123,11 +126,10 @@ fn header_menu_is_available_on_the_start_screen_and_in_the_browser() {
     rt.frame(0.0);
     assert!(rt.find("app-header").is_some());
     assert!(rt.find("main-menu-trigger").is_some());
-    assert_eq!(
-        element_text(&rt, "selected-path").as_deref(),
-        Some("Image77")
-    );
-    assert!(rt.find("open-settings").is_none());
+    assert_eq!(element_text(&rt, "app-title").as_deref(), Some("Image77"));
+    assert!(rt.find("selected-path").is_none());
+    assert!(rt.find("open-settings").is_some());
+    assert!(rt.find("open-about").is_some());
     assert!(rt.find("change-folder").is_none());
 
     tap(&mut rt, "open-folder");
@@ -142,12 +144,23 @@ fn header_menu_is_available_on_the_start_screen_and_in_the_browser() {
     }
     assert!(rt.find("app-header").is_some());
     assert!(rt.find("main-menu-trigger").is_some());
+    assert!(rt.find("current-path").is_some());
+    let display = dir.path.display().to_string();
+    let tail: String = display
+        .chars()
+        .rev()
+        .take(16)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     assert!(
-        element_text(&rt, "selected-path")
-            .is_some_and(|path| path.contains(&dir.path.display().to_string()))
+        element_text(&rt, "selected-path").is_some_and(|path| path.ends_with(&tail)),
+        "current directory path must show its trailing part"
     );
     assert!(rt.find("change-folder").is_none());
     assert!(rt.find("open-settings").is_none());
+    assert!(rt.find("open-about").is_none());
 
     open_settings(&mut rt);
     assert_eq!(rt.state.aux_screen, Some(AuxScreen::Settings));
@@ -155,6 +168,62 @@ fn header_menu_is_available_on_the_start_screen_and_in_the_browser() {
     // The application header stays visible above the settings screen.
     assert!(rt.find("app-header").is_some());
     assert!(rt.find("main-menu-trigger").is_some());
+}
+
+#[test]
+fn start_screen_buttons_open_settings_and_about() {
+    let mut rt = runtime(State::default());
+    rt.frame(0.0);
+
+    tap(&mut rt, "open-settings");
+    assert_eq!(rt.state.aux_screen, Some(AuxScreen::Settings));
+    assert!(rt.find("settings-screen").is_some());
+    tap(&mut rt, "settings-close");
+    assert_eq!(rt.state.aux_screen, None);
+
+    tap(&mut rt, "open-about");
+    assert_eq!(rt.state.aux_screen, Some(AuxScreen::About));
+    assert!(rt.find("about-screen").is_some());
+    tap(&mut rt, "about-back");
+    assert_eq!(rt.state.aux_screen, None);
+    assert!(rt.find("open-folder").is_some());
+}
+
+#[test]
+fn start_screen_menu_item_returns_from_browser_and_auxiliary_screens() {
+    let dir = TempDir::new("start-menu");
+    std::fs::write(dir.path.join("photo.png"), b"not decoded here").unwrap();
+    let mut rt = runtime(State::default());
+    rt.frame(0.0);
+    tap(&mut rt, "open-folder");
+    rt.resolve_file_dialog(Some(dir.path.clone())).unwrap();
+    rt.frame(0.0);
+    for _ in 0..400 {
+        rt.frame(0.0);
+        if rt.state.current_files().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    open_menu(&mut rt);
+    tap(&mut rt, "menu-start-screen");
+    assert!(!rt.state.menu_open);
+    assert_eq!(rt.state.aux_screen, None);
+    assert!(rt.state.session.browser.selected.is_none());
+    assert!(rt.state.session.viewer.is_none());
+    assert!(rt.state.current_files().is_none());
+    assert!(rt.find("selected-path").is_none());
+    assert!(rt.find("open-folder").is_some());
+
+    open_menu(&mut rt);
+    tap(&mut rt, "menu-settings");
+    assert_eq!(rt.state.aux_screen, Some(AuxScreen::Settings));
+    open_menu(&mut rt);
+    tap(&mut rt, "menu-start-screen");
+    assert_eq!(rt.state.aux_screen, None);
+    assert!(rt.find("settings-screen").is_none());
+    assert!(rt.find("open-folder").is_some());
 }
 
 #[test]

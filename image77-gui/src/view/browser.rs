@@ -1,5 +1,6 @@
 //! Folder browser screen: directory tree sidebar, thumbnail grid, and status bar.
 
+mod current_path;
 mod directory_tree;
 mod status_bar;
 pub(crate) mod thumbnails;

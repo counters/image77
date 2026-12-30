@@ -7,6 +7,7 @@ mod loading;
 mod picker;
 mod search_actions;
 mod settings_actions;
+mod start_actions;
 mod startup;
 mod state;
 mod tree_actions;
@@ -25,6 +26,7 @@ pub(crate) use settings_actions::{
     close_about, close_settings, open_about, open_settings, select_language, set_cache_previews,
     set_cache_recursive,
 };
+pub(crate) use start_actions::open_start;
 pub use startup::{WINDOW_SIZE, setup, start};
 pub(crate) use state::ExifRow;
 pub use state::{AuxScreen, PreviewEntry, State};

@@ -1,9 +1,10 @@
-//! Start screen with the folder picker entry.
+//! Start screen with the folder picker entry and auxiliary screen shortcuts.
 
 use rune::tok::{self, type_};
 use rune::{Color, Cursor, El, col, el, text_static};
+use rune_kit::{Button, Kit};
 
-use crate::app::{State, request_folder};
+use crate::app::{State, open_about, open_settings, request_folder};
 
 /// Builds the initial screen shown before a folder is chosen.
 pub(crate) fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
@@ -54,5 +55,21 @@ pub(crate) fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .color(button_text),
         );
 
-    col().w_full().h_full().center().fill(t.bg).child(button)
+    let kit = Kit::neutral(dark);
+    let settings = el()
+        .key("open-settings")
+        .child(Button::new("Settings").on_press(open_settings).build(&kit));
+    let about = el()
+        .key("open-about")
+        .child(Button::new("About").on_press(open_about).build(&kit));
+
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(18.0)
+        .fill(t.bg)
+        .child(button)
+        .child(settings)
+        .child(about)
 }

@@ -430,10 +430,12 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
             .is_some_and(|files| files.len() == 1 && files[0].name == "sub.png")
     });
     rt.frame(0.0);
-    assert!(
-        element_text(&rt, "selected-path")
-            .is_some_and(|path| path.contains(&nested.display().to_string()))
-    );
+    assert!(element_text(&rt, "selected-path").is_some_and(|path| {
+        std::path::Path::new(path.trim_start_matches('\u{2026}'))
+            .file_name()
+            .and_then(|name| name.to_str())
+            == Some("nested")
+    }));
     assert!(
         rt.elements()
             .into_iter()
@@ -801,7 +803,9 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
         Some(image.as_path())
     );
     assert!(rt.find("viewer").is_some());
-    assert!(rt.find("app-header").is_some());
+    assert!(rt.find("app-header").is_none());
+    assert!(rt.find("main-menu-trigger").is_none());
+    assert!(rt.find("current-path").is_none());
     assert!(rt.find("viewer-toolbar").is_none());
     assert!(rt.find("viewer-back").is_none());
     assert!(rt.find("viewer-panel").is_some());
@@ -836,7 +840,9 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     tap(&mut rt, "viewer-back");
     assert!(rt.state.session.viewer.is_none());
     assert!(rt.find("status-bar").is_some());
+    assert!(rt.find("app-header").is_some());
     assert!(rt.find("main-menu-trigger").is_some());
+    assert!(rt.find("current-path").is_some());
     assert!(rt.find("change-folder").is_none());
 
     rt.update(|_, tx| tx.focus(image_key.clone(), true));
@@ -964,6 +970,10 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
         Some(middle.path.as_path())
     );
 
+    // The viewer hides the application header and menu entirely.
+    assert!(rt.find("app-header").is_none());
+    assert!(rt.find("main-menu-trigger").is_none());
+
     // The navigation and back buttons stay hidden until the pointer hovers the image frame.
     assert!(rt.find("viewer-previous").is_none());
     assert!(rt.find("viewer-next").is_none());
@@ -1016,7 +1026,7 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
     assert!(rt.find("viewer-next").is_none());
 
     // Moving the pointer away from the image frame hides the buttons again.
-    hover_element(&mut rt, "app-header");
+    hover_element(&mut rt, "viewer-panel");
     assert!(rt.find("viewer-previous").is_none());
     assert!(rt.find("viewer-next").is_none());
     assert!(rt.find("viewer-back").is_none());
