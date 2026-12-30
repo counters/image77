@@ -447,10 +447,12 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
         state.current_files().is_some_and(|files| files.len() == 2)
     });
     rt.frame(0.0);
-    assert!(
-        element_text(&rt, "selected-path")
-            .is_some_and(|path| path.contains(&folder.path.display().to_string()))
-    );
+    assert!(element_text(&rt, "selected-path").is_some_and(|path| {
+        std::path::Path::new(path.trim_start_matches('\u{2026}'))
+            .file_name()
+            .and_then(|name| name.to_str())
+            == folder.path.file_name().and_then(|name| name.to_str())
+    }));
 
     tap(&mut rt, &image77_core::tree::file_key(&image));
     rt.frame(0.0);
@@ -648,7 +650,7 @@ fn arrow_keys_navigate_expand_and_collapse_tree_directories() {
 #[test]
 fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     let folder = TempFolder::new("tree-scroll");
-    for index in 0..30 {
+    for index in 0..80 {
         std::fs::create_dir_all(folder.path.join(format!("dir-{index:02}"))).unwrap();
     }
 
@@ -663,14 +665,14 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     let expected = rt
         .state
         .tree()
-        .and_then(|tree| tree.visible_rows().get(25).map(|row| row.path.clone()))
-        .expect("folder must contain 30 visible child rows");
+        .and_then(|tree| tree.visible_rows().get(60).map(|row| row.path.clone()))
+        .expect("folder must contain 80 visible child rows");
     rt.update(|_, tx| tx.focus(tree_row_key(&folder.path), true));
     rt.frame(0.0);
-    for _ in 0..25 {
+    for _ in 0..60 {
         press_key(&mut rt, Key::Down);
     }
-    for _ in 0..30 {
+    for _ in 0..60 {
         if rt
             .scroll_offset_f64("sidebar")
             .is_some_and(|(_, offset_y)| offset_y > 0.0)
@@ -840,7 +842,8 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     tap(&mut rt, "viewer-back");
     assert!(rt.state.session.viewer.is_none());
     assert!(rt.find("status-bar").is_some());
-    assert!(rt.find("app-header").is_some());
+    assert!(rt.find("app-header").is_none());
+    assert!(rt.find("menu-layer").is_some());
     assert!(rt.find("main-menu-trigger").is_some());
     assert!(rt.find("current-path").is_some());
     assert!(rt.find("change-folder").is_none());

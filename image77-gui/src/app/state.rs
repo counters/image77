@@ -120,6 +120,8 @@ pub struct State {
     pub aux_screen: Option<AuxScreen>,
     /// Whether the main hamburger menu is open.
     pub menu_open: bool,
+    /// Whether the main window should be maximized on the first frame.
+    pub(super) maximize_on_start: bool,
     /// Embedded settings database, when opening succeeded.
     pub database: Option<Database>,
     /// Error from opening or saving settings, if any.
@@ -158,6 +160,7 @@ impl Default for State {
             viewer_nav_hover: false,
             aux_screen: None,
             menu_open: false,
+            maximize_on_start: false,
             database: None,
             settings_error: None,
             cache: ImageCache::new(waker.clone()),

@@ -126,7 +126,7 @@ fn header_menu_is_available_on_the_start_screen_and_in_the_browser() {
     rt.frame(0.0);
     assert!(rt.find("app-header").is_some());
     assert!(rt.find("main-menu-trigger").is_some());
-    assert_eq!(element_text(&rt, "app-title").as_deref(), Some("Image77"));
+    assert!(rt.find("app-title").is_none());
     assert!(rt.find("selected-path").is_none());
     assert!(rt.find("open-settings").is_some());
     assert!(rt.find("open-about").is_some());
@@ -142,7 +142,8 @@ fn header_menu_is_available_on_the_start_screen_and_in_the_browser() {
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(rt.find("app-header").is_some());
+    assert!(rt.find("app-header").is_none());
+    assert!(rt.find("menu-layer").is_some());
     assert!(rt.find("main-menu-trigger").is_some());
     assert!(rt.find("current-path").is_some());
     let display = dir.path.display().to_string();
