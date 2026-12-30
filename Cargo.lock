@@ -363,6 +363,7 @@ dependencies = [
  "image77-preview",
  "image77-storage",
  "rune",
+ "rune-kit",
 ]
 
 [[package]]
@@ -876,6 +877,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-headless"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd#68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "rune-host"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd#68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd"
@@ -952,6 +961,27 @@ source = "git+https://github.com/anomalyco/rune?rev=68bbb641ccfa3d4f0539004b57fb
 name = "rune-justify"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd#68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd"
+
+[[package]]
+name = "rune-kit"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd#68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd"
+dependencies = [
+ "rune-kit-core",
+]
+
+[[package]]
+name = "rune-kit-core"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd#68bbb641ccfa3d4f0539004b57fbacc8cc7c52cd"
+dependencies = [
+ "procwatch",
+ "rune",
+ "rune-core",
+ "rune-headless",
+ "rune-motion",
+ "rune-unicode",
+]
 
 [[package]]
 name = "rune-layout"

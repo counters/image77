@@ -76,6 +76,25 @@ fn tap(rt: &mut Runtime<State>, key: &str) {
     rt.frame(0.0);
 }
 
+fn open_main_menu(rt: &mut Runtime<State>) {
+    if !rt.state.menu_open {
+        tap(rt, "main-menu-trigger");
+    }
+    assert!(rt.state.menu_open);
+}
+
+fn change_folder(rt: &mut Runtime<State>) {
+    open_main_menu(rt);
+    tap(rt, "menu-change-folder");
+}
+
+fn open_settings(rt: &mut Runtime<State>) {
+    open_main_menu(rt);
+    tap(rt, "menu-settings");
+    assert!(!rt.state.menu_open);
+    assert!(rt.find("settings-screen").is_some());
+}
+
 fn wait_until(rt: &mut Runtime<State>, mut ready: impl FnMut(&State) -> bool) {
     for _ in 0..800 {
         rt.frame(0.0);
@@ -118,7 +137,7 @@ fn wait_for_text(rt: &mut Runtime<State>, key: &str, needle: &str) {
 fn open_folder(rt: &mut Runtime<State>, path: &Path) {
     rt.frame(0.0);
     if rt.state.session.browser.selected.is_some() {
-        tap(rt, "change-folder");
+        change_folder(rt);
     } else {
         tap(rt, "open-folder");
     }
@@ -186,10 +205,10 @@ fn settings_expose_cache_defaults_and_subordinate_recursive_checkbox() {
     state.set_preview_cache_root(dir.join("cache"));
     let mut rt = runtime(state);
     rt.frame(0.0);
-    tap(&mut rt, "open-settings");
+    open_settings(&mut rt);
 
     let previews = checkbox(&rt, "settings-cache-previews");
-    assert_eq!(previews.role, "checkbox");
+    assert_eq!(previews.role, "switch");
     assert!(!previews.disabled);
     let recursive = checkbox(&rt, "settings-cache-recursive");
     assert!(!recursive.disabled);
@@ -562,7 +581,7 @@ fn recursive_cache_prepares_subfolders_after_enabling_and_skips_symlinks() {
             .is_none()
     );
 
-    tap(&mut rt, "open-settings");
+    open_settings(&mut rt);
     tap(&mut rt, "settings-cache-recursive");
     assert!(rt.state.session.settings.cache_recursive);
     assert!(
@@ -613,7 +632,7 @@ fn toggling_cache_off_keeps_files_and_stops_further_writes() {
     let first_pack = bc7_pack(&cache, &first);
     let first_bytes = std::fs::read(&first_pack).unwrap();
 
-    tap(&mut rt, "open-settings");
+    open_settings(&mut rt);
     tap(&mut rt, "settings-cache-previews");
     assert!(!rt.state.session.settings.cache_previews);
     assert!(first_pack.exists(), "disabling cache must not delete files");

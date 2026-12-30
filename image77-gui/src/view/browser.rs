@@ -1,11 +1,8 @@
-//! Folder browser screen: toolbar, directory tree sidebar, thumbnail grid, and status bar.
+//! Folder browser screen: directory tree sidebar, thumbnail grid, and status bar.
 
 mod directory_tree;
 mod status_bar;
 pub(crate) mod thumbnails;
-mod toolbar;
-
-use std::path::Path;
 
 use rune::tok;
 use rune::{El, col, row};
@@ -13,8 +10,7 @@ use rune::{El, col, row};
 use crate::app::State;
 
 /// Builds the folder browser screen for the current root folder.
-pub(crate) fn browser(s: &State, root: &Path, t: &tok::Theme, dark: bool, scale: f32) -> El {
-    let toolbar = toolbar::toolbar(s, root, t, dark);
+pub(crate) fn browser(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
     let sidebar = directory_tree::directory_tree(s, t, dark);
     let thumbnails = thumbnails::thumbnails(s, t, dark, scale);
     let status = status_bar::status_bar(s, t, dark);
@@ -24,7 +20,6 @@ pub(crate) fn browser(s: &State, root: &Path, t: &tok::Theme, dark: bool, scale:
         .h_full()
         .min_h(0.0)
         .fill(t.bg)
-        .child(toolbar)
         .child(
             row()
                 .key("browser-body")

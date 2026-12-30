@@ -35,6 +35,7 @@ fn apply_folder_result(state: &mut State, result: FileDialogResult) {
             state.previews_synced = None;
             state.preview_source_sizes.clear();
             state.viewer_nav_hover = false;
+            state.aux_screen = None;
             state.preview_recursive_root = None;
             if let Some(service) = state.preview_cache.as_ref() {
                 service.cancel_recursive();

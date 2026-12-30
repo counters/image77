@@ -1,10 +1,9 @@
-//! Start screen with the folder picker and settings entries.
+//! Start screen with the folder picker entry.
 
 use rune::tok::{self, type_};
-use rune::{Align, Color, Cursor, El, col, el, text, text_static};
+use rune::{Color, Cursor, El, col, el, text_static};
 
-use crate::app::{State, open_settings, request_folder};
-use crate::view::components::error_color;
+use crate::app::{State, request_folder};
 
 /// Builds the initial screen shown before a folder is chosen.
 pub(crate) fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
@@ -55,51 +54,5 @@ pub(crate) fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .color(button_text),
         );
 
-    let settings_button = el()
-        .key("open-settings")
-        .role("button")
-        .label_static("Settings")
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .center()
-        .px(18.0)
-        .py(9.0)
-        .min_w(140.0)
-        .radius(tok::radius::LG)
-        .fill(t.card)
-        .hover_fill(t.hover)
-        .press_fill(t.press)
-        .border(1.0, t.card_border)
-        .focus_ring(3.0, 3.0, accent.alpha(0.45))
-        .on_press(open_settings)
-        .child(
-            text_static("Settings")
-                .a11y_hidden()
-                .font(type_::BODY)
-                .color(t.text),
-        );
-
-    let mut screen = col()
-        .w_full()
-        .h_full()
-        .center()
-        .gap(18.0)
-        .fill(t.bg)
-        .child(button)
-        .child(settings_button);
-
-    if let Some(error) = s.session.browser.error.as_ref() {
-        screen = screen.child(
-            text(error.as_str())
-                .key("error")
-                .font(type_::BODY)
-                .color(error_color(dark))
-                .align(Align::Center)
-                .max_w(520.0)
-                .wrap(),
-        );
-    }
-
-    screen
+    col().w_full().h_full().center().fill(t.bg).child(button)
 }

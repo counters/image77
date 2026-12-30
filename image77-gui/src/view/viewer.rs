@@ -4,12 +4,12 @@ mod image;
 mod info;
 
 use image77_core::directory::FileKind;
-use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, Key, Mods, col, el, row, text, text_static};
+use rune::tok;
+use rune::{El, Key, Mods, col, el, row};
 
 use crate::app::{
-    ExifState, State, VIEWER_IMAGE_PADDING, VIEWER_TOOLBAR_H, close_viewer, next_viewer,
-    previous_viewer, viewer_image_box,
+    ExifState, State, VIEWER_IMAGE_PADDING, close_viewer, next_viewer, previous_viewer,
+    viewer_image_box,
 };
 
 /// Builds the fullscreen viewer screen for the current image.
@@ -18,49 +18,6 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         return el();
     };
     let accent = tok::accent(0, dark);
-    let back = el()
-        .key("viewer-back")
-        .role("button")
-        .label_static("Back to folder")
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .center()
-        .px(14.0)
-        .py(7.0)
-        .radius(tok::radius::MD)
-        .fill(accent)
-        .hover_fill(accent.mix(Color::WHITE, 0.14))
-        .press_fill(accent.mix(Color::BLACK, 0.12))
-        .focus_ring(3.0, 3.0, accent.alpha(0.45))
-        .on_press(close_viewer)
-        .child(
-            text_static("Back to folder")
-                .a11y_hidden()
-                .font(type_::TITLE)
-                .color(Color::WHITE),
-        );
-
-    let header = row()
-        .key("viewer-toolbar")
-        .w_full()
-        .h(VIEWER_TOOLBAR_H)
-        .items_center()
-        .gap(12.0)
-        .px(12.0)
-        .fill(t.card)
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
-        .child(back)
-        .child(
-            text(&viewer.name_shared)
-                .key("viewer-title")
-                .grow(1.0)
-                .min_w(0.0)
-                .font(type_::TITLE)
-                .color(t.text)
-                .truncate_middle(),
-        );
-
     let [box_w, box_h] = viewer_image_box(window_size);
     let image = match viewer.file.kind {
         FileKind::Image => state.viewer_image.as_ref(),
@@ -87,7 +44,9 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
         .on_hover_change(|s: &mut State, inside, _| s.viewer_nav_hover = inside)
         .child(image::image_preview(viewer, image, t));
     if state.viewer_nav_hover {
-        frame = frame.child(image::navigation_overlay(state, accent));
+        frame = frame
+            .child(image::navigation_overlay(state, accent))
+            .child(image::back_overlay(accent));
     }
 
     let image_area = col()
@@ -130,7 +89,6 @@ pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)
                 _ => false,
             }
         })
-        .child(header)
         .child(
             row()
                 .key("viewer-body")

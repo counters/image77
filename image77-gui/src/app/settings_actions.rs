@@ -5,14 +5,26 @@ use image77_core::settings::{LanguagePreference, Settings};
 use super::cache;
 use super::state::State;
 
-/// Opens the settings dialog.
+/// Opens the settings screen.
 pub(crate) fn open_settings(state: &mut State) {
-    state.settings_open = true;
+    state.menu_open = false;
+    state.aux_screen = Some(super::state::AuxScreen::Settings);
 }
 
-/// Closes the settings dialog.
+/// Closes the settings screen and returns to the previous screen.
 pub(crate) fn close_settings(state: &mut State) {
-    state.settings_open = false;
+    state.aux_screen = None;
+}
+
+/// Opens the about screen.
+pub(crate) fn open_about(state: &mut State) {
+    state.menu_open = false;
+    state.aux_screen = Some(super::state::AuxScreen::About);
+}
+
+/// Closes the about screen and returns to the previous screen.
+pub(crate) fn close_about(state: &mut State) {
+    state.aux_screen = None;
 }
 
 /// Selects a language preference, saving it before updating state.
@@ -99,13 +111,29 @@ mod tests {
     use image77_storage::Database;
 
     #[test]
-    fn open_and_close_toggle_the_dialog() {
+    fn open_and_close_toggle_the_settings_screen() {
         let mut state = State::default();
-        assert!(!state.settings_open);
+        assert_eq!(state.aux_screen, None);
         open_settings(&mut state);
-        assert!(state.settings_open);
+        assert_eq!(
+            state.aux_screen,
+            Some(super::super::state::AuxScreen::Settings)
+        );
         close_settings(&mut state);
-        assert!(!state.settings_open);
+        assert_eq!(state.aux_screen, None);
+    }
+
+    #[test]
+    fn open_and_close_toggle_the_about_screen() {
+        let mut state = State::default();
+        assert_eq!(state.aux_screen, None);
+        open_about(&mut state);
+        assert_eq!(
+            state.aux_screen,
+            Some(super::super::state::AuxScreen::About)
+        );
+        close_about(&mut state);
+        assert_eq!(state.aux_screen, None);
     }
 
     #[test]

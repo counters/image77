@@ -12,19 +12,20 @@ browsing and metadata parsing happen locally: no account or network connection i
 ## Features
 
 - Open any folder with the system folder picker using **Open folder** on the start screen or
-  **Change folder** in the browser toolbar.
+  **Change folder** in the main menu.
 - Browse a directory tree on the left and a grid of thumbnails on the right.
 - Select a file to see its name, size, modification date, type, and image dimensions in the
   status bar.
 - Double-click a thumbnail (or press `Enter` on it) to open the fullscreen viewer, with a
   scrollable panel showing file parameters and EXIF metadata.
 - Move between the folder's images in the fullscreen viewer with the arrows over the image or the
-  `Left` / `Right` arrow keys.
+  `Left` / `Right` arrow keys; use the back button over the image or `Escape` / `Backspace` to
+  return to the folder browser.
 - Animated GIF, WebP, and APNG files play in the fullscreen viewer; in the thumbnail grid, the
   selected and hovered tiles animate while the rest stay on the first frame.
-- Open **Settings** from the start screen or the browser toolbar to choose the language
-  preference: system default, English, or Russian. The choice is stored locally in an embedded
-  database.
+- Open **Settings** or **About** from the main menu in the header. Settings choose the language
+  preference (system default, English, or Russian) and preview cache behavior; choices are stored
+  locally in an embedded database.
 - Reads EXIF metadata from JPEG, PNG, WebP, TIFF, HEIC, AVIF, and Canon CR3 files.
 - Lists camera RAW files (CR2/CR3, NEF, ARW, DNG, RAF, and others) with a **RAW** placeholder;
   RAW preview is not supported yet.

@@ -1,7 +1,9 @@
 //! Pure view function and screen composition.
 
+mod about;
 pub(crate) mod browser;
 mod components;
+mod header;
 mod settings;
 mod start;
 mod viewer;
@@ -9,32 +11,45 @@ mod viewer;
 use rune::tok;
 use rune::{Cx, El, col};
 
-use crate::app::State;
+use crate::app::{AuxScreen, State};
 
 /// Renders the application screen from the current state.
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let t = tok::theme(dark);
-    let screen = match (&s.session.browser.selected, &s.session.viewer) {
-        (Some(_), Some(_)) => {
-            let window_size = cx.window_size();
-            viewer::viewer(s, &t, dark, window_size)
-        }
-        (Some(root), None) => {
-            let scale = cx.env().scale;
-            browser::browser(s, root, &t, dark, scale)
-        }
-        (None, _) => start::start_screen(s, &t, dark),
+    let (header, layer) = header::header(s, &t, dark);
+    let screen = match s.aux_screen {
+        Some(AuxScreen::Settings) => settings::settings_screen(s, &t, dark),
+        Some(AuxScreen::About) => about::about_screen(s, &t, dark),
+        None => match (&s.session.browser.selected, &s.session.viewer) {
+            (Some(_), Some(_)) => {
+                let window_size = cx.window_size();
+                viewer::viewer(s, &t, dark, window_size)
+            }
+            (Some(_), None) => {
+                let scale = cx.env().scale;
+                browser::browser(s, &t, dark, scale)
+            }
+            (None, _) => start::start_screen(s, &t, dark),
+        },
     };
-    if s.settings_open {
-        col()
-            .key("app-root")
-            .w_full()
-            .h_full()
-            .fill(t.bg)
-            .child(screen)
-            .child(settings::settings_dialog(s, &t, dark))
-    } else {
-        screen
+    let mut root = col()
+        .key("app-root")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(t.bg)
+        .child(header)
+        .child(
+            col()
+                .key("app-content")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child(screen),
+        );
+    for overlay in layer {
+        root = root.child(overlay);
     }
+    root
 }
