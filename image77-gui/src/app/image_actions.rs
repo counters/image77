@@ -108,6 +108,7 @@ pub(crate) fn open_viewer(state: &mut State, path: &Path) {
     let Some(opened) = state.session.open_viewer(path) else {
         return;
     };
+    state.menu_open = false;
     present_viewer(state, path, opened);
 }
 

@@ -13,7 +13,7 @@ use crate::app::State;
 const SIDEBAR_WIDTH: f32 = 240.0;
 
 /// Builds the sidebar and selects the content for the active tab.
-pub fn directory_tree(s: &State, t: &tok::Theme, dark: bool) -> El {
+pub fn directory_tree(s: &State, t: &tok::Theme, dark: bool, menu_layer: El) -> El {
     let content = match s.session.sidebar_tab {
         SidebarTab::Tree => tree::tree(s, t, dark),
         SidebarTab::Search => search::search(s, t, dark),
@@ -26,6 +26,7 @@ pub fn directory_tree(s: &State, t: &tok::Theme, dark: bool) -> El {
         .fill(t.card)
         .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
         .scroll(ScrollSpec::default())
+        .child(menu_layer)
         .child(tabs::tabs(s, t, dark))
         .child(content)
 }

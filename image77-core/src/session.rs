@@ -157,6 +157,21 @@ impl Session {
         self.start_load(root_path)
     }
 
+    /// Leaves the current folder and resets the browser and viewer to the start screen.
+    ///
+    /// Settings, the attached database, and the index service stay available for the next folder.
+    pub fn leave_folder(&mut self) {
+        if let Some(index) = self.index.as_mut() {
+            index.cancel();
+        }
+        self.browser = Browser::default();
+        self.viewer = None;
+        self.sidebar_tab = SidebarTab::Tree;
+        self.search_form = SearchForm::default();
+        self.search_error = None;
+        self.index_coverage = IndexCoverage::Uncovered;
+    }
+
     /// Marks `path` as loading in the tree and returns the request to execute.
     pub fn start_load(&mut self, path: Arc<Path>) -> Option<LoadRequest> {
         let request_id = self.next_request;
@@ -943,6 +958,26 @@ mod tests {
         session.search_form = SearchForm::default();
         session.submit_search(&database).unwrap();
         assert!(session.browser.current_files().unwrap().is_empty());
+    }
+
+    #[test]
+    fn leaving_folder_resets_browser_viewer_and_search() {
+        let mut session = loaded_session(vec![file("/photos/a.png", FileKind::Image)]);
+        let image = PathBuf::from("/photos/a.png");
+        session.select_file(&image);
+        session.open_viewer(&image).expect("viewer opens");
+        session.set_sidebar_tab(SidebarTab::Search);
+        session.search_error = Some("failed".into());
+
+        session.leave_folder();
+
+        assert!(session.browser.selected.is_none());
+        assert!(session.browser.tree().is_none());
+        assert!(session.browser.selected_file.is_none());
+        assert!(session.browser.current_files().is_none());
+        assert!(session.viewer.is_none());
+        assert_eq!(session.sidebar_tab, SidebarTab::Tree);
+        assert!(session.search_error.is_none());
     }
 
     #[test]

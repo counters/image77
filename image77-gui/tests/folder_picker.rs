@@ -93,6 +93,18 @@ fn open_key_dialog(rt: &mut Runtime<State>, path: &std::path::Path) {
     rt.frame(0.0);
 }
 
+fn open_main_menu(rt: &mut Runtime<State>) {
+    if !rt.state.menu_open {
+        tap(rt, "main-menu-trigger");
+    }
+    assert!(rt.state.menu_open);
+}
+
+fn change_folder(rt: &mut Runtime<State>) {
+    open_main_menu(rt);
+    tap(rt, "menu-change-folder");
+}
+
 fn double_tap(rt: &mut Runtime<State>, key: &str) {
     for _ in 0..2 {
         let (x, y) = rt
@@ -299,7 +311,8 @@ fn button_opens_folder_dialog_and_shows_the_chosen_path() {
     assert!(!rt.state.picking);
     assert!(rt.file_dialog().is_none());
     assert!(rt.find("selected-path").is_some());
-    assert!(rt.find("change-folder").is_some());
+    assert!(rt.find("main-menu-trigger").is_some());
+    assert!(rt.find("change-folder").is_none());
     assert!(rt.find("open-folder").is_none());
 }
 
@@ -313,7 +326,8 @@ fn cancel_keeps_the_previous_selection() {
     rt.resolve_file_dialog(Some(chosen.clone())).unwrap();
     rt.frame(0.0);
 
-    tap(&mut rt, "change-folder");
+    change_folder(&mut rt);
+    assert!(!rt.state.menu_open);
     assert!(rt.file_dialog().is_some());
     rt.resolve_file_dialog(None).unwrap();
     rt.frame(0.0);
@@ -322,7 +336,7 @@ fn cancel_keeps_the_previous_selection() {
     assert!(rt.state.session.browser.error.is_none());
     assert!(!rt.state.picking);
     assert!(rt.file_dialog().is_none());
-    assert!(rt.find("change-folder").is_some());
+    assert!(rt.find("main-menu-trigger").is_some());
 }
 
 #[test]
@@ -386,7 +400,8 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
     wait_until(&mut rt, |state| state.current_files().is_some());
     rt.frame(0.0);
 
-    assert!(rt.find("change-folder").is_some());
+    assert!(rt.find("main-menu-trigger").is_some());
+    assert!(rt.find("change-folder").is_none());
     assert!(rt.find("selected-path").is_some());
     assert!(rt.find(&tree_row_key(&folder.path)).is_some());
     assert!(rt.find(&tree_row_key(&nested)).is_some());
@@ -415,7 +430,12 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
             .is_some_and(|files| files.len() == 1 && files[0].name == "sub.png")
     });
     rt.frame(0.0);
-    assert!(rt.find("selected-path").is_some());
+    assert!(element_text(&rt, "selected-path").is_some_and(|path| {
+        std::path::Path::new(path.trim_start_matches('\u{2026}'))
+            .file_name()
+            .and_then(|name| name.to_str())
+            == Some("nested")
+    }));
     assert!(
         rt.elements()
             .into_iter()
@@ -427,6 +447,12 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
         state.current_files().is_some_and(|files| files.len() == 2)
     });
     rt.frame(0.0);
+    assert!(element_text(&rt, "selected-path").is_some_and(|path| {
+        std::path::Path::new(path.trim_start_matches('\u{2026}'))
+            .file_name()
+            .and_then(|name| name.to_str())
+            == folder.path.file_name().and_then(|name| name.to_str())
+    }));
 
     tap(&mut rt, &image77_core::tree::file_key(&image));
     rt.frame(0.0);
@@ -624,7 +650,7 @@ fn arrow_keys_navigate_expand_and_collapse_tree_directories() {
 #[test]
 fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     let folder = TempFolder::new("tree-scroll");
-    for index in 0..30 {
+    for index in 0..80 {
         std::fs::create_dir_all(folder.path.join(format!("dir-{index:02}"))).unwrap();
     }
 
@@ -639,14 +665,14 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     let expected = rt
         .state
         .tree()
-        .and_then(|tree| tree.visible_rows().get(25).map(|row| row.path.clone()))
-        .expect("folder must contain 30 visible child rows");
+        .and_then(|tree| tree.visible_rows().get(60).map(|row| row.path.clone()))
+        .expect("folder must contain 80 visible child rows");
     rt.update(|_, tx| tx.focus(tree_row_key(&folder.path), true));
     rt.frame(0.0);
-    for _ in 0..25 {
+    for _ in 0..60 {
         press_key(&mut rt, Key::Down);
     }
-    for _ in 0..30 {
+    for _ in 0..60 {
         if rt
             .scroll_offset_f64("sidebar")
             .is_some_and(|(_, offset_y)| offset_y > 0.0)
@@ -686,7 +712,7 @@ fn failed_folder_read_is_shown_without_overwriting_the_selection() {
     );
     assert!(rt.state.session.browser.error.is_none());
     assert!(rt.find("thumb-error").is_some());
-    assert!(rt.find("change-folder").is_some());
+    assert!(rt.find("main-menu-trigger").is_some());
 }
 
 #[test]
@@ -779,11 +805,17 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
         Some(image.as_path())
     );
     assert!(rt.find("viewer").is_some());
-    assert!(rt.find("viewer-back").is_some());
+    assert!(rt.find("app-header").is_none());
+    assert!(rt.find("main-menu-trigger").is_none());
+    assert!(rt.find("current-path").is_none());
+    assert!(rt.find("viewer-toolbar").is_none());
+    assert!(rt.find("viewer-back").is_none());
     assert!(rt.find("viewer-panel").is_some());
     assert!(rt.find("viewer-exif").is_some());
     assert!(rt.find("status-bar").is_none());
     assert!(rt.find("change-folder").is_none());
+    hover_element(&mut rt, "viewer-image-frame");
+    assert!(rt.find("viewer-back").is_some());
 
     wait_until(&mut rt, |state| {
         matches!(
@@ -810,7 +842,11 @@ fn double_click_opens_fullscreen_viewer_with_exif_and_keyboard_closes_it() {
     tap(&mut rt, "viewer-back");
     assert!(rt.state.session.viewer.is_none());
     assert!(rt.find("status-bar").is_some());
-    assert!(rt.find("change-folder").is_some());
+    assert!(rt.find("app-header").is_none());
+    assert!(rt.find("menu-layer").is_some());
+    assert!(rt.find("main-menu-trigger").is_some());
+    assert!(rt.find("current-path").is_some());
+    assert!(rt.find("change-folder").is_none());
 
     rt.update(|_, tx| tx.focus(image_key.clone(), true));
     rt.frame(0.0);
@@ -937,9 +973,14 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
         Some(middle.path.as_path())
     );
 
-    // The navigation buttons stay hidden until the pointer hovers the image frame.
+    // The viewer hides the application header and menu entirely.
+    assert!(rt.find("app-header").is_none());
+    assert!(rt.find("main-menu-trigger").is_none());
+
+    // The navigation and back buttons stay hidden until the pointer hovers the image frame.
     assert!(rt.find("viewer-previous").is_none());
     assert!(rt.find("viewer-next").is_none());
+    assert!(rt.find("viewer-back").is_none());
 
     // Arrow keys work while the buttons are hidden and do not wrap at the edges.
     press_key(&mut rt, Key::Right);
@@ -953,8 +994,9 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
         Some(last.path.as_path())
     );
 
-    // Hovering reveals only the directions that have a neighbor file.
+    // Hovering reveals the back button and only the directions with a neighbor file.
     hover_element(&mut rt, "viewer-image-frame");
+    assert!(rt.find("viewer-back").is_some());
     assert!(rt.find("viewer-previous").is_some());
     assert!(rt.find("viewer-next").is_none());
 
@@ -987,9 +1029,10 @@ fn viewer_arrows_and_buttons_navigate_without_wrapping() {
     assert!(rt.find("viewer-next").is_none());
 
     // Moving the pointer away from the image frame hides the buttons again.
-    hover_element(&mut rt, "viewer-toolbar");
+    hover_element(&mut rt, "viewer-panel");
     assert!(rt.find("viewer-previous").is_none());
     assert!(rt.find("viewer-next").is_none());
+    assert!(rt.find("viewer-back").is_none());
 }
 
 #[test]

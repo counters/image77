@@ -4,7 +4,7 @@ use image77_core::directory::{ExtensionDisplay, ImageFile};
 use rune::tok::{self, type_};
 use rune::{Color, Cursor, El, Image, SurfaceFit, col, el, row, text, text_static};
 
-use crate::app::{State, Viewer, next_viewer, previous_viewer, viewer_navigation};
+use crate::app::{State, Viewer, close_viewer, next_viewer, previous_viewer, viewer_navigation};
 
 const NAVIGATION_BUTTON_W: f32 = 44.0;
 const NAVIGATION_BUTTON_H: f32 = 36.0;
@@ -45,6 +45,19 @@ pub(super) fn navigation_overlay(state: &State, accent: Color) -> El {
         overlay = overlay.child(el());
     }
     overlay
+}
+
+/// Translucent back button pinned to the top-left corner of the image frame.
+pub(super) fn back_overlay(accent: Color) -> El {
+    el().key("viewer-back-overlay")
+        .absolute(NAVIGATION_GAP, NAVIGATION_GAP)
+        .child(navigation_button(
+            "viewer-back",
+            "Back to folder",
+            "\u{2190}",
+            accent,
+            close_viewer,
+        ))
 }
 
 fn navigation_button(

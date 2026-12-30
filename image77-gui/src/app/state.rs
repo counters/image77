@@ -14,8 +14,8 @@ use image77_core::tree::{LoadState, Tree};
 use image77_storage::Database;
 use rune::{Image, ImageCache, ImageLimits, TextEdit, TextStr, Waker};
 
-/// Viewer toolbar height in logical points.
-pub(crate) const VIEWER_TOOLBAR_H: f32 = 50.0;
+/// Application header height in logical points.
+pub(crate) const HEADER_H: f32 = 44.0;
 /// Viewer metadata panel width in logical points.
 pub(crate) const VIEWER_PANEL_W: f32 = 320.0;
 /// Padding around the image in the viewer in logical points.
@@ -26,7 +26,7 @@ pub(crate) fn viewer_image_box(window_size: (f32, f32)) -> [f32; 2] {
     let available = VIEWER_IMAGE_PADDING * 2.0;
     [
         (window_size.0 - VIEWER_PANEL_W - available).max(120.0),
-        (window_size.1 - VIEWER_TOOLBAR_H - available).max(100.0),
+        (window_size.1 - available).max(100.0),
     ]
 }
 
@@ -62,6 +62,15 @@ pub struct PreviewEntry {
     pub animation: Option<Image>,
     /// Whether `animation` has finished decoding (successfully or with an error).
     pub animation_done: bool,
+}
+
+/// Auxiliary full-window screen shown instead of the browser or viewer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuxScreen {
+    /// Language and preview cache settings.
+    Settings,
+    /// Project description, license, and source link.
+    About,
 }
 
 /// One pre-rendered EXIF metadata row displayed in the viewer panel.
@@ -107,8 +116,12 @@ pub struct State {
     pub(crate) exif_rows: Vec<ExifRow>,
     /// Whether the pointer currently hovers the fullscreen image frame.
     pub viewer_nav_hover: bool,
-    /// Whether the settings dialog is open.
-    pub settings_open: bool,
+    /// Auxiliary screen currently replacing the browser or viewer content.
+    pub aux_screen: Option<AuxScreen>,
+    /// Whether the main hamburger menu is open.
+    pub menu_open: bool,
+    /// Whether the main window should be maximized on the first frame.
+    pub(super) maximize_on_start: bool,
     /// Embedded settings database, when opening succeeded.
     pub database: Option<Database>,
     /// Error from opening or saving settings, if any.
@@ -145,7 +158,9 @@ impl Default for State {
             viewer_image_ready: true,
             exif_rows: Vec::new(),
             viewer_nav_hover: false,
-            settings_open: false,
+            aux_screen: None,
+            menu_open: false,
+            maximize_on_start: false,
             database: None,
             settings_error: None,
             cache: ImageCache::new(waker.clone()),

@@ -18,8 +18,15 @@ use super::exif_rows::exif_rows;
 use super::state::{ExifRow, LoadResult, PreviewEntry, State, animation_limits};
 
 /// Applies completed background reads before the frame is committed.
-pub fn poll(state: &mut State, _time: f64, _tx: &mut Tx) -> bool {
+pub fn poll(state: &mut State, _time: f64, tx: &mut Tx) -> bool {
     let mut changed = false;
+    if state.maximize_on_start {
+        state.maximize_on_start = false;
+        if !tx.window_maximized() {
+            tx.toggle_maximized();
+            changed = true;
+        }
+    }
     while let Ok(done) = state.results_rx.try_recv() {
         changed |= state
             .session
