@@ -36,6 +36,10 @@ fn runtime(dark: bool) -> Runtime<State> {
     rt
 }
 
+fn tree_toggle_key(path: &std::path::Path) -> String {
+    format!("{}:toggle", tree_row_key(path))
+}
+
 fn tap(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt
         .find(key)
@@ -470,7 +474,65 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
 }
 
 #[test]
-fn clicking_a_directory_toggles_its_children() {
+fn clicking_a_directory_opens_it_without_toggling_children() {
+    let folder = TempFolder::new("tree-open");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(folder.path.join("root.png"), PNG_1X1).unwrap();
+    std::fs::write(nested.join("inside.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+
+    tap(&mut rt, &tree_row_key(&nested));
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| !node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .current_files()
+            .is_some_and(|files| files.len() == 1 && files[0].name == "inside.png")
+    );
+
+    rt.frame(1.0);
+    tap(&mut rt, &tree_row_key(&nested));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+
+    tap(&mut rt, &tree_row_key(&folder.path));
+    wait_until(&mut rt, |state| {
+        state
+            .current_files()
+            .is_some_and(|files| files.len() == 1 && files[0].name == "root.png")
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&nested).is_some_and(|node| !node.expanded))
+    );
+}
+
+#[test]
+fn double_clicking_a_directory_toggles_its_children() {
     let folder = TempFolder::new("tree-toggle");
     let nested = folder.path.join("nested");
     let deep = nested.join("deep");
@@ -483,7 +545,7 @@ fn clicking_a_directory_toggles_its_children() {
     assert!(rt.find(&tree_row_key(&nested)).is_some());
     assert!(rt.find(&tree_row_key(&deep)).is_none());
 
-    tap(&mut rt, &tree_row_key(&nested));
+    double_tap(&mut rt, &tree_row_key(&nested));
     wait_until(&mut rt, |state| {
         state.tree().is_some_and(|tree| {
             tree.node(&nested)
@@ -497,7 +559,7 @@ fn clicking_a_directory_toggles_its_children() {
         Some(nested.as_path())
     );
 
-    tap(&mut rt, &tree_row_key(&nested));
+    double_tap(&mut rt, &tree_row_key(&nested));
     rt.frame(0.0);
     assert!(rt.find(&tree_row_key(&deep)).is_none());
     assert!(
@@ -510,26 +572,87 @@ fn clicking_a_directory_toggles_its_children() {
         Some(nested.as_path())
     );
 
-    tap(&mut rt, &tree_row_key(&nested));
+    double_tap(&mut rt, &tree_row_key(&nested));
     rt.frame(0.0);
     assert!(rt.find(&tree_row_key(&deep)).is_some());
+}
 
-    tap(&mut rt, &tree_row_key(&folder.path));
+#[test]
+fn clicking_the_tree_arrow_toggles_and_opens_the_directory() {
+    let folder = TempFolder::new("tree-arrow");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(folder.path.join("root.png"), PNG_1X1).unwrap();
+    std::fs::write(nested.join("inside.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
     rt.frame(0.0);
-    assert!(rt.find(&tree_row_key(&nested)).is_none());
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
         Some(folder.path.as_path())
     );
+
+    tap(&mut rt, &tree_toggle_key(&nested));
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
     assert!(
         rt.state
             .current_files()
-            .is_some_and(|files| files.len() == 1 && files[0].name == "root.png")
+            .is_some_and(|files| files.len() == 1 && files[0].name == "inside.png")
     );
 
-    tap(&mut rt, &tree_row_key(&folder.path));
+    tap(&mut rt, &tree_toggle_key(&nested));
     rt.frame(0.0);
-    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&nested).is_some_and(|node| !node.expanded))
+    );
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+}
+
+#[test]
+fn enter_opens_the_focused_tree_directory_without_expanding_it() {
+    let folder = TempFolder::new("tree-enter");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(nested.join("inside.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.update(|_, tx| tx.focus(tree_row_key(&nested), true));
+    rt.frame(0.0);
+
+    press_key(&mut rt, Key::Enter);
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| !node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
 }
 
 #[test]

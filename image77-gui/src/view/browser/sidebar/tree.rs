@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use image77_core::tree::Node;
 use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, Key, Tx, col, row, text, text_static};
+use rune::{Color, Cursor, El, Key, Tx, col, el, row, text, text_static};
 
 use crate::app::{
-    State, collapse_tree_dir, expand_tree_dir, move_tree_selection, select_parent_tree_dir,
-    toggle_tree_dir,
+    State, collapse_tree_dir, expand_tree_dir, move_tree_selection, open_tree_dir,
+    select_parent_tree_dir, toggle_tree_dir,
 };
 use crate::view::style::Style;
 
@@ -56,8 +56,60 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
     } else {
         " "
     };
-    let press_path = Arc::clone(entry.shared_path());
+    let open_path = Arc::clone(entry.shared_path());
+    let double_path = Arc::clone(entry.shared_path());
     let key_path = Arc::clone(entry.shared_path());
+    let focus_key = entry.widget_key().to_string();
+    let chevron_text = text_static(chevron)
+        .a11y_hidden()
+        .font(type_::LABEL)
+        .color(style.muted());
+
+    let arrow = if has_children {
+        let arrow_path = Arc::clone(entry.shared_path());
+        let arrow_focus_key = focus_key.clone();
+        el().key(format!("{}:toggle", entry.widget_key()))
+            .size(18.0, 20.0)
+            .center()
+            .radius(tok::radius::SM)
+            .cursor(Cursor::Pointer)
+            .hover_fill(style.hover())
+            .press_fill(style.pressed())
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                tx.focus(arrow_focus_key.clone(), true);
+                toggle_tree_dir(s, &arrow_path);
+            })
+            .child(chevron_text)
+    } else {
+        el().size(18.0, 20.0).center().child(chevron_text)
+    };
+
+    let content = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .center_y()
+        .radius(tok::radius::SM)
+        .cursor(Cursor::Pointer)
+        .hover_fill(style.hover())
+        .press_fill(style.pressed())
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            tx.focus(focus_key.clone(), true);
+            open_tree_dir(s, &open_path);
+        })
+        .on_double_press(move |s: &mut State| toggle_tree_dir(s, &double_path))
+        .child(
+            text(entry.name_shared())
+                .grow(1.0)
+                .min_w(0.0)
+                .font(type_::BODY)
+                .color(if is_selected {
+                    style.text()
+                } else {
+                    style.muted()
+                })
+                .truncate(),
+        );
 
     let mut item = row()
         .key(entry.widget_key())
@@ -75,15 +127,16 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
         })
         .hover_fill(style.hover())
         .press_fill(style.pressed())
-        .cursor(Cursor::Pointer)
         .role("treeitem")
         .label(entry.name.clone())
         .level((depth + 1) as u32)
         .focus_selected(is_selected)
         .focusable(true)
-        .press_on_return()
-        .on_press(move |s: &mut State| toggle_tree_dir(s, &press_path))
         .on_key(move |s: &mut State, ev, tx| match ev.key {
+            Key::Enter => {
+                open_tree_dir(s, &key_path);
+                true
+            }
             Key::Up => {
                 if let Some(key) = move_tree_selection(s, &key_path, -1) {
                     focus_tree_row(tx, &key);
@@ -114,25 +167,8 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
             }
             _ => false,
         })
-        .child(
-            text_static(chevron)
-                .a11y_hidden()
-                .font(type_::LABEL)
-                .color(style.muted())
-                .w(12.0),
-        )
-        .child(
-            text(entry.name_shared())
-                .grow(1.0)
-                .min_w(0.0)
-                .font(type_::BODY)
-                .color(if is_selected {
-                    style.text()
-                } else {
-                    style.muted()
-                })
-                .truncate(),
-        );
+        .child(arrow)
+        .child(content);
 
     if has_children {
         item = item.expanded(entry.expanded);

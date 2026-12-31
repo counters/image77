@@ -329,6 +329,19 @@ impl Session {
         target.filter(|target| *target < len)
     }
 
+    /// Selects a tree directory and loads its contents without changing expansion.
+    pub fn open_tree_dir(&mut self, path: &Path) -> Option<LoadRequest> {
+        if !self.select_tree_dir(path) {
+            return None;
+        }
+        let shared_path = self
+            .browser
+            .tree()
+            .and_then(|tree| tree.node(path))
+            .map(|node| Arc::clone(node.shared_path()))?;
+        self.start_load(shared_path)
+    }
+
     /// Activates a tree directory row, toggling expansion and loading children when needed.
     pub fn toggle_tree_dir(&mut self, path: &Path) -> Option<LoadRequest> {
         if !self.select_tree_dir(path) {
@@ -581,6 +594,7 @@ impl Session {
 mod tests {
     use super::*;
     use crate::directory::FileKind;
+    use crate::tree::LoadState;
 
     fn file(name: &str, kind: FileKind) -> ImageFile {
         ImageFile {
@@ -700,6 +714,57 @@ mod tests {
         session.close_viewer();
         session.select_file(&b);
         assert!(session.should_animate_thumbnail(&b));
+    }
+
+    #[test]
+    fn opening_a_tree_directory_loads_it_without_expanding() {
+        let mut session = Session::default();
+        let root = session
+            .choose_folder(PathBuf::from("/photos"))
+            .expect("root load");
+        assert!(session.apply_folder_result(
+            Path::new("/photos"),
+            root.request_id,
+            Ok(contents(
+                &["/photos/sub"],
+                vec![file("/photos/a.png", FileKind::Image)]
+            )),
+        ));
+
+        let request = session
+            .open_tree_dir(Path::new("/photos/sub"))
+            .expect("opening a directory starts its load");
+        assert_eq!(
+            session.browser.tree().unwrap().selected(),
+            Some(Path::new("/photos/sub"))
+        );
+        assert!(
+            session
+                .browser
+                .tree()
+                .unwrap()
+                .node(Path::new("/photos/sub"))
+                .is_some_and(|node| !node.expanded)
+        );
+        assert!(session.browser.selected_file.is_none());
+
+        assert!(session.apply_folder_result(
+            Path::new("/photos/sub"),
+            request.request_id,
+            Ok(contents(
+                &[],
+                vec![file("/photos/sub/b.png", FileKind::Image)]
+            )),
+        ));
+        let node = session
+            .browser
+            .tree()
+            .unwrap()
+            .node(Path::new("/photos/sub"))
+            .expect("opened directory remains in the tree");
+        assert!(!node.expanded);
+        assert_eq!(node.state, LoadState::Loaded);
+        assert_eq!(node.files.len(), 1);
     }
 
     #[test]
