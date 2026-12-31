@@ -11,10 +11,10 @@ use crate::app::{
     State, collapse_tree_dir, expand_tree_dir, move_tree_selection, select_parent_tree_dir,
     toggle_tree_dir,
 };
+use crate::view::style::Style;
 
 /// Builds the directory tree for the current root folder.
-pub(super) fn tree(s: &State, t: &tok::Theme, dark: bool) -> El {
-    let accent = tok::accent(0, dark);
+pub(super) fn tree(s: &State, style: &Style) -> El {
     let mut rows = Some(
         col()
             .key("directory-tree")
@@ -29,7 +29,7 @@ pub(super) fn tree(s: &State, t: &tok::Theme, dark: bool) -> El {
         let selected = tree.selected();
         tree.for_each_visible(|node, depth| {
             let current = rows.take().expect("directory rows initialized");
-            rows = Some(current.child(tree_row(selected, node, depth, t, accent)));
+            rows = Some(current.child(tree_row(selected, node, depth, style)));
         });
     }
     let rows = rows.expect("directory rows initialized");
@@ -42,13 +42,8 @@ fn focus_tree_row(tx: &mut Tx, key: &str) {
     tx.scroll_into_view(key.to_owned());
 }
 
-fn tree_row(
-    selected: Option<&Path>,
-    entry: &Node,
-    depth: usize,
-    t: &tok::Theme,
-    accent: Color,
-) -> El {
+fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) -> El {
+    let accent = style.accent();
     let is_selected = selected == Some(entry.shared_path().as_ref());
     let has_children = entry.has_children();
     let indent = 8.0 + depth as f32 * 14.0;
@@ -78,8 +73,8 @@ fn tree_row(
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(t.hover)
-        .press_fill(t.press)
+        .hover_fill(style.hover())
+        .press_fill(style.pressed())
         .cursor(Cursor::Pointer)
         .role("treeitem")
         .label(entry.name.clone())
@@ -123,7 +118,7 @@ fn tree_row(
             text_static(chevron)
                 .a11y_hidden()
                 .font(type_::LABEL)
-                .color(t.text_secondary)
+                .color(style.muted())
                 .w(12.0),
         )
         .child(
@@ -132,9 +127,9 @@ fn tree_row(
                 .min_w(0.0)
                 .font(type_::BODY)
                 .color(if is_selected {
-                    t.text
+                    style.text()
                 } else {
-                    t.text_secondary
+                    style.muted()
                 })
                 .truncate(),
         );

@@ -658,9 +658,12 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     open_key_dialog(&mut rt, &folder.path);
     rt.frame(0.0);
     assert!(
-        rt.scroll_max_f64("sidebar")
+        rt.scroll_max_f64("sidebar-tree-scroll")
             .is_some_and(|(_, max_y)| max_y > 0.0)
     );
+    assert!(rt.scroll_max_f64("sidebar").is_none());
+    let menu_before = rt.find("menu-layer").expect("menu row must be visible");
+    let tabs_before = rt.find("sidebar-tabs").expect("tabs must be visible");
 
     let expected = rt
         .state
@@ -674,7 +677,7 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     }
     for _ in 0..60 {
         if rt
-            .scroll_offset_f64("sidebar")
+            .scroll_offset_f64("sidebar-tree-scroll")
             .is_some_and(|(_, offset_y)| offset_y > 0.0)
         {
             break;
@@ -686,9 +689,11 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
         Some(expected.as_path())
     );
     assert!(
-        rt.scroll_offset_f64("sidebar")
+        rt.scroll_offset_f64("sidebar-tree-scroll")
             .is_some_and(|(_, offset_y)| offset_y > 0.0)
     );
+    assert_eq!(rt.find("menu-layer"), Some(menu_before));
+    assert_eq!(rt.find("sidebar-tabs"), Some(tabs_before));
 }
 
 #[test]
@@ -1079,6 +1084,8 @@ fn search_consent_can_be_declined_or_enabled_and_is_persisted() {
 
     tap(&mut rt, "sidebar-tab-search");
     assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Search);
+    assert!(rt.find("sidebar-search-scroll").is_some());
+    assert!(rt.find("sidebar-tree-scroll").is_none());
     assert!(rt.find("indexing-consent").is_some());
     assert!(rt.find("search-form").is_none());
 

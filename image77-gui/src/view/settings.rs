@@ -7,13 +7,15 @@ use rune_kit::{Button, Kit, RadioGroup, RadioItem, Switch};
 
 use crate::app::{State, close_settings, select_language, set_cache_previews, set_cache_recursive};
 use crate::view::components::error_color;
+use crate::view::style::Style;
 
 /// Builds the settings screen.
-pub fn settings_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
-    let kit = Kit::neutral(dark);
+pub fn settings_screen(s: &State, style: &Style) -> El {
+    let t = &style.theme;
+    let kit = &style.kit;
     let back = el()
         .key("settings-close")
-        .child(Button::new("Back").on_press(close_settings).build(&kit));
+        .child(Button::new("Back").on_press(close_settings).build(kit));
 
     let mut screen = col()
         .key("settings-screen")
@@ -22,7 +24,7 @@ pub fn settings_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
         .min_h(0.0)
         .padding(tok::space::S6)
         .gap(tok::space::S3)
-        .fill(t.bg)
+        .fill(style.page())
         .on_escape(|s: &mut State, _| close_settings(s))
         .child(
             row()
@@ -38,8 +40,8 @@ pub fn settings_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
                 )
                 .child(back),
         )
-        .child(language_section(s, &kit, t))
-        .child(cache_section(s, &kit, t));
+        .child(language_section(s, kit, t))
+        .child(cache_section(s, kit, t));
 
     if let Some(error) = &s.settings_error {
         screen = screen.child(
@@ -47,7 +49,7 @@ pub fn settings_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .key("settings-error")
                 .w_full()
                 .font(type_::LABEL)
-                .color(error_color(dark))
+                .color(error_color(style.dark))
                 .wrap(),
         );
     }

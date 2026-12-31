@@ -11,13 +11,15 @@ use crate::app::{
     ExifState, State, VIEWER_IMAGE_PADDING, close_viewer, next_viewer, previous_viewer,
     viewer_image_box,
 };
+use crate::view::style::Style;
 
 /// Builds the fullscreen viewer screen for the current image.
-pub fn viewer(state: &State, t: &tok::Theme, dark: bool, window_size: (f32, f32)) -> El {
+pub fn viewer(state: &State, style: &Style, window_size: (f32, f32)) -> El {
+    let t = &style.theme;
     let Some(viewer) = state.session.viewer.as_ref() else {
         return el();
     };
-    let accent = tok::accent(0, dark);
+    let accent = tok::accent(0, style.dark);
     let [box_w, box_h] = viewer_image_box(window_size);
     let image = match viewer.file.kind {
         FileKind::Image => state.viewer_image.as_ref(),

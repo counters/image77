@@ -1,9 +1,10 @@
 //! Main hamburger menu construction shared by the header and browser menu layer.
 
 use rune::{El, Icon, Tx};
-use rune_kit::{Button, Kit, Menu, MenuItem};
+use rune_kit::{Button, Menu, MenuItem};
 
 use crate::app::{State, open_about, open_settings, open_start, request_folder};
+use crate::view::style::Style;
 
 const MENU_ICON: Icon = Icon {
     name: "menu",
@@ -12,13 +13,13 @@ const MENU_ICON: Icon = Icon {
 };
 
 /// Builds the main menu control and returns its overlay layer.
-pub(super) fn build(s: &State, dark: bool) -> (El, Vec<El>) {
-    let kit = Kit::neutral(dark);
+pub(super) fn build(s: &State, style: &Style) -> (El, Vec<El>) {
+    let kit = &style.kit;
     let mut layer = Vec::new();
     let trigger = Button::new("")
         .icon(&MENU_ICON)
         .help("Menu")
-        .build(&kit)
+        .build(kit)
         .label_static("Menu");
     let menu = Menu::new("main-menu")
         .trigger(trigger)
@@ -48,6 +49,6 @@ pub(super) fn build(s: &State, dark: bool) -> (El, Vec<El>) {
         .open(s.menu_open)
         .on_toggle(|state: &mut State| state.menu_open = !state.menu_open)
         .on_close(|state: &mut State| state.menu_open = false)
-        .build(&kit, &mut layer);
+        .build(kit, &mut layer);
     (menu, layer)
 }
