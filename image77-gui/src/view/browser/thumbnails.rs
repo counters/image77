@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use rune::tok::{self, type_};
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text, text_static};
+use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
 
 use crate::app::{State, hover_file, open_viewer, select_file};
 use crate::view::components::error_color;
@@ -49,7 +50,7 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
         if files.is_empty() {
             return pane.child(centered_message("No matching images", t));
         }
-        return pane.child(thumbnail_grid(files.len(), t, accent, scale));
+        return pane.child(thumbnail_grid(files.len(), t, dark, accent, scale));
     }
 
     let Some(state) = s.current_state() else {
@@ -67,15 +68,16 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
             if files.is_empty() {
                 pane = pane.child(centered_message("No images in this folder", t));
             } else {
-                pane = pane.child(thumbnail_grid(files.len(), t, accent, scale));
+                pane = pane.child(thumbnail_grid(files.len(), t, dark, accent, scale));
             }
         }
     }
     pane
 }
 
-fn thumbnail_grid(count: usize, t: &tok::Theme, accent: rune::Color, scale: f32) -> El {
+fn thumbnail_grid(count: usize, t: &tok::Theme, dark: bool, accent: rune::Color, scale: f32) -> El {
     let theme = *t;
+    let bar_style = ScrollBarStyle::from_kit(&Kit::neutral(dark)).always_visible();
     col()
         .key("thumb-scroll")
         .w_full()
@@ -98,6 +100,7 @@ fn thumbnail_grid(count: usize, t: &tok::Theme, accent: rune::Color, scale: f32)
                     move |s: &State, i| thumbnail_cell(s, i, &theme, accent, scale),
                 ),
         )
+        .scroll_bar_styled(bar_style)
 }
 
 fn centered_message(message: &'static str, t: &tok::Theme) -> El {

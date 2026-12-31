@@ -743,6 +743,38 @@ fn thumbnail_previews_are_retained_until_decoded() {
 }
 
 #[test]
+fn thumbnail_grid_scrolls_only_when_files_overflow() {
+    let many = TempFolder::new("thumbnail-scroll-many");
+    for index in 0..80 {
+        std::fs::write(many.path.join(format!("img-{index:03}.png")), PNG_1X1).unwrap();
+    }
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &many.path);
+    wait_until(&mut rt, |state| state.current_files().is_some());
+    rt.frame(0.0);
+    assert!(
+        rt.scroll_max_f64("thumb-scroll")
+            .is_some_and(|(_, max_y)| max_y > 0.0),
+        "the thumbnail viewport must scroll when files overflow"
+    );
+
+    let few = TempFolder::new("thumbnail-scroll-few");
+    std::fs::write(few.path.join("single.png"), PNG_1X1).unwrap();
+    change_folder(&mut rt);
+    rt.resolve_file_dialog(Some(few.path.clone())).unwrap();
+    wait_until(&mut rt, |state| {
+        state.current_files().is_some_and(|files| files.len() == 1)
+    });
+    rt.frame(0.0);
+    assert!(
+        rt.scroll_max_f64("thumb-scroll")
+            .is_some_and(|(_, max_y)| max_y == 0.0),
+        "the thumbnail viewport must not scroll when files fit"
+    );
+}
+
+#[test]
 fn single_click_shows_image_details_in_the_status_bar() {
     let folder = TempFolder::new("status-bar");
     let image = folder.path.join("a.png");
