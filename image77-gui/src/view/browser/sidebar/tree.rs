@@ -75,8 +75,6 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
             .center()
             .radius(tok::radius::SM)
             .cursor(Cursor::Pointer)
-            .hover_fill(hover_fill)
-            .press_fill(style.pressed())
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 tx.focus(arrow_focus_key.clone(), true);
                 toggle_tree_dir(s, &arrow_path);
@@ -105,10 +103,8 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
         .min_w(0.0)
         .h_full()
         .center_y()
-        .radius(tok::radius::SM)
+        .pr(8.0)
         .cursor(Cursor::Pointer)
-        .hover_fill(hover_fill)
-        .press_fill(style.pressed())
         .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.focus(focus_key.clone(), true);
             open_tree_dir(s, &open_path);
@@ -121,7 +117,6 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
         .w_full()
         .h(28.0)
         .pl(indent)
-        .pr(8.0)
         .gap(6.0)
         .center_y()
         .radius(tok::radius::SM)
@@ -137,6 +132,7 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
         .level((depth + 1) as u32)
         .focus_selected(is_selected)
         .focusable(true)
+        .no_focus_ring()
         .on_key(move |s: &mut State, ev, tx| match ev.key {
             Key::Enter => {
                 open_tree_dir(s, &key_path);
