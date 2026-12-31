@@ -9,6 +9,13 @@ use super::image_actions::sync_selected_preview;
 use super::loading::start_load;
 use super::state::State;
 
+/// Opens a tree directory without changing whether it is expanded.
+pub(crate) fn open_tree_dir(state: &mut State, path: &Path) {
+    let request = state.session.open_tree_dir(path);
+    start_request(state, request);
+    sync_selected_preview(state);
+}
+
 /// Activates a tree directory row, toggling expansion and loading children when needed.
 pub(crate) fn toggle_tree_dir(state: &mut State, path: &Path) {
     let request = state.session.toggle_tree_dir(path);

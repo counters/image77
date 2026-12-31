@@ -12,9 +12,12 @@ use rune::{El, LoopSpec, el, row, text, text_static};
 
 use crate::app::State;
 use crate::view::components::error_color;
+use crate::view::style::Style;
 
 /// Builds the bottom status bar for the folder browser.
-pub fn status_bar(s: &State, t: &tok::Theme, dark: bool) -> El {
+pub fn status_bar(s: &State, style: &Style) -> El {
+    let t = &style.theme;
+    let dark = style.dark;
     let details: Cow<'static, str> = selected_file(s)
         .map(|file| Cow::Owned(describe_file(s, file)))
         .unwrap_or_else(|| item_summary(s));
@@ -25,8 +28,8 @@ pub fn status_bar(s: &State, t: &tok::Theme, dark: bool) -> El {
         .h(28.0)
         .items_center()
         .px(12.0)
-        .fill(t.card)
-        .border_sides([1.0, 0.0, 0.0, 0.0], t.separator)
+        .fill(style.surface())
+        .border_sides([1.0, 0.0, 0.0, 0.0], style.border())
         .role("status");
     match details {
         Cow::Borrowed(details) => {

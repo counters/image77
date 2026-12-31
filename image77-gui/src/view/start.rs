@@ -2,13 +2,14 @@
 
 use rune::tok::{self, type_};
 use rune::{Color, Cursor, El, col, el, text_static};
-use rune_kit::{Button, Kit};
+use rune_kit::Button;
 
 use crate::app::{State, open_about, open_settings, request_folder};
+use crate::view::style::Style;
 
 /// Builds the initial screen shown before a folder is chosen.
-pub(crate) fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
-    let accent = tok::accent(0, dark);
+pub(crate) fn start_screen(s: &State, style: &Style) -> El {
+    let accent = style.accent();
     let button_fill = if s.picking {
         accent.alpha(0.55)
     } else {
@@ -55,20 +56,20 @@ pub(crate) fn start_screen(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .color(button_text),
         );
 
-    let kit = Kit::neutral(dark);
+    let kit = &style.kit;
     let settings = el()
         .key("open-settings")
-        .child(Button::new("Settings").on_press(open_settings).build(&kit));
+        .child(Button::new("Settings").on_press(open_settings).build(kit));
     let about = el()
         .key("open-about")
-        .child(Button::new("About").on_press(open_about).build(&kit));
+        .child(Button::new("About").on_press(open_about).build(kit));
 
     col()
         .w_full()
         .h_full()
         .center()
         .gap(18.0)
-        .fill(t.bg)
+        .fill(style.page())
         .child(button)
         .child(settings)
         .child(about)

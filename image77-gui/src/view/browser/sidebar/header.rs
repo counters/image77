@@ -1,15 +1,30 @@
-//! Current directory path text shown inside the browser menu layer.
+//! Fixed sidebar header with the hamburger menu and current directory path.
 
 use rune::tok::{self, type_};
 use rune::{Align, El, row, text};
 
 use crate::app::State;
+use crate::view::style::Style;
 
 /// Maximum characters kept from the end of a long directory path.
 const MAX_PATH_CHARS: usize = 26;
 
-/// Builds the right-aligned current directory path text.
-pub(crate) fn current_path(s: &State, t: &tok::Theme) -> El {
+/// Builds the menu row pinned above the sidebar tabs.
+pub(super) fn header(s: &State, style: &Style, menu: El) -> El {
+    row()
+        .key("menu-layer")
+        .w_full()
+        .h(34.0)
+        .items_center()
+        .gap(8.0)
+        .px(tok::space::S3)
+        .fill(style.surface())
+        .border_sides([0.0, 0.0, 1.0, 0.0], style.border())
+        .child(menu)
+        .child(current_path(s, style))
+}
+
+fn current_path(s: &State, style: &Style) -> El {
     let mut display = s
         .session
         .browser
@@ -32,7 +47,7 @@ pub(crate) fn current_path(s: &State, t: &tok::Theme) -> El {
                 .min_w(0.0)
                 .align(Align::End)
                 .font(type_::LABEL)
-                .color(t.text_secondary)
+                .color(style.muted())
                 .truncate_middle()
                 .selectable(true),
         )

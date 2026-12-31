@@ -36,6 +36,10 @@ fn runtime(dark: bool) -> Runtime<State> {
     rt
 }
 
+fn tree_toggle_key(path: &std::path::Path) -> String {
+    format!("{}:toggle", tree_row_key(path))
+}
+
 fn tap(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt
         .find(key)
@@ -470,7 +474,94 @@ fn browsing_shows_tree_level_files_raw_placeholder_and_selection() {
 }
 
 #[test]
-fn clicking_a_directory_toggles_its_children() {
+fn clicking_a_directory_opens_it_without_toggling_children() {
+    let folder = TempFolder::new("tree-open");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(folder.path.join("root.png"), PNG_1X1).unwrap();
+    std::fs::write(nested.join("inside.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+
+    tap(&mut rt, &tree_row_key(&nested));
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| !node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .current_files()
+            .is_some_and(|files| files.len() == 1 && files[0].name == "inside.png")
+    );
+
+    rt.frame(1.0);
+    tap(&mut rt, &tree_row_key(&nested));
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+
+    tap(&mut rt, &tree_row_key(&folder.path));
+    wait_until(&mut rt, |state| {
+        state
+            .current_files()
+            .is_some_and(|files| files.len() == 1 && files[0].name == "root.png")
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(folder.path.as_path())
+    );
+    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&nested).is_some_and(|node| !node.expanded))
+    );
+}
+
+#[test]
+fn selecting_a_unicode_tree_directory_keeps_the_tree_layout_stable() {
+    let folder = TempFolder::new("tree-bold-layout");
+    let nested = folder.path.join("фото-с-длинным-названием");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    let row_before = rt
+        .find(&tree_row_key(&nested))
+        .expect("tree row is visible");
+    let tree_before = rt.find("directory-tree").expect("tree is visible");
+    let tabs_before = rt.find("sidebar-tabs").expect("tabs are visible");
+
+    tap(&mut rt, &tree_row_key(&nested));
+    wait_until(&mut rt, |state| {
+        state
+            .tree()
+            .and_then(|tree| tree.node(&nested))
+            .is_some_and(|node| node.state == LoadState::Loaded)
+    });
+    rt.frame(0.0);
+
+    assert_eq!(rt.find(&tree_row_key(&nested)), Some(row_before));
+    assert_eq!(rt.find("directory-tree"), Some(tree_before));
+    assert_eq!(rt.find("sidebar-tabs"), Some(tabs_before));
+}
+
+#[test]
+fn double_clicking_a_directory_toggles_its_children() {
     let folder = TempFolder::new("tree-toggle");
     let nested = folder.path.join("nested");
     let deep = nested.join("deep");
@@ -483,7 +574,7 @@ fn clicking_a_directory_toggles_its_children() {
     assert!(rt.find(&tree_row_key(&nested)).is_some());
     assert!(rt.find(&tree_row_key(&deep)).is_none());
 
-    tap(&mut rt, &tree_row_key(&nested));
+    double_tap(&mut rt, &tree_row_key(&nested));
     wait_until(&mut rt, |state| {
         state.tree().is_some_and(|tree| {
             tree.node(&nested)
@@ -497,7 +588,7 @@ fn clicking_a_directory_toggles_its_children() {
         Some(nested.as_path())
     );
 
-    tap(&mut rt, &tree_row_key(&nested));
+    double_tap(&mut rt, &tree_row_key(&nested));
     rt.frame(0.0);
     assert!(rt.find(&tree_row_key(&deep)).is_none());
     assert!(
@@ -510,26 +601,87 @@ fn clicking_a_directory_toggles_its_children() {
         Some(nested.as_path())
     );
 
-    tap(&mut rt, &tree_row_key(&nested));
+    double_tap(&mut rt, &tree_row_key(&nested));
     rt.frame(0.0);
     assert!(rt.find(&tree_row_key(&deep)).is_some());
+}
 
-    tap(&mut rt, &tree_row_key(&folder.path));
+#[test]
+fn clicking_the_tree_arrow_toggles_and_opens_the_directory() {
+    let folder = TempFolder::new("tree-arrow");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(folder.path.join("root.png"), PNG_1X1).unwrap();
+    std::fs::write(nested.join("inside.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
     rt.frame(0.0);
-    assert!(rt.find(&tree_row_key(&nested)).is_none());
     assert_eq!(
         rt.state.tree().and_then(|tree| tree.selected()),
         Some(folder.path.as_path())
     );
+
+    tap(&mut rt, &tree_toggle_key(&nested));
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert!(rt.find(&tree_row_key(&deep)).is_some());
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
     assert!(
         rt.state
             .current_files()
-            .is_some_and(|files| files.len() == 1 && files[0].name == "root.png")
+            .is_some_and(|files| files.len() == 1 && files[0].name == "inside.png")
     );
 
-    tap(&mut rt, &tree_row_key(&folder.path));
+    tap(&mut rt, &tree_toggle_key(&nested));
     rt.frame(0.0);
-    assert!(rt.find(&tree_row_key(&nested)).is_some());
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
+    assert!(
+        rt.state
+            .tree()
+            .is_some_and(|tree| tree.node(&nested).is_some_and(|node| !node.expanded))
+    );
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+}
+
+#[test]
+fn enter_opens_the_focused_tree_directory_without_expanding_it() {
+    let folder = TempFolder::new("tree-enter");
+    let nested = folder.path.join("nested");
+    let deep = nested.join("deep");
+    std::fs::create_dir_all(&deep).unwrap();
+    std::fs::write(nested.join("inside.png"), PNG_1X1).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.update(|_, tx| tx.focus(tree_row_key(&nested), true));
+    rt.frame(0.0);
+
+    press_key(&mut rt, Key::Enter);
+    wait_until(&mut rt, |state| {
+        state.tree().is_some_and(|tree| {
+            tree.node(&nested)
+                .is_some_and(|node| !node.expanded && node.state == LoadState::Loaded)
+        })
+    });
+    rt.frame(0.0);
+    assert_eq!(
+        rt.state.tree().and_then(|tree| tree.selected()),
+        Some(nested.as_path())
+    );
+    assert!(rt.find(&tree_row_key(&deep)).is_none());
 }
 
 #[test]
@@ -658,9 +810,12 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     open_key_dialog(&mut rt, &folder.path);
     rt.frame(0.0);
     assert!(
-        rt.scroll_max_f64("sidebar")
+        rt.scroll_max_f64("sidebar-tree-scroll")
             .is_some_and(|(_, max_y)| max_y > 0.0)
     );
+    assert!(rt.scroll_max_f64("sidebar").is_none());
+    let menu_before = rt.find("menu-layer").expect("menu row must be visible");
+    let tabs_before = rt.find("sidebar-tabs").expect("tabs must be visible");
 
     let expected = rt
         .state
@@ -674,7 +829,7 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
     }
     for _ in 0..60 {
         if rt
-            .scroll_offset_f64("sidebar")
+            .scroll_offset_f64("sidebar-tree-scroll")
             .is_some_and(|(_, offset_y)| offset_y > 0.0)
         {
             break;
@@ -686,9 +841,11 @@ fn tall_directory_tree_scrolls_and_keeps_keyboard_selection_visible() {
         Some(expected.as_path())
     );
     assert!(
-        rt.scroll_offset_f64("sidebar")
+        rt.scroll_offset_f64("sidebar-tree-scroll")
             .is_some_and(|(_, offset_y)| offset_y > 0.0)
     );
+    assert_eq!(rt.find("menu-layer"), Some(menu_before));
+    assert_eq!(rt.find("sidebar-tabs"), Some(tabs_before));
 }
 
 #[test]
@@ -1079,6 +1236,8 @@ fn search_consent_can_be_declined_or_enabled_and_is_persisted() {
 
     tap(&mut rt, "sidebar-tab-search");
     assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Search);
+    assert!(rt.find("sidebar-search-scroll").is_some());
+    assert!(rt.find("sidebar-tree-scroll").is_none());
     assert!(rt.find("indexing-consent").is_some());
     assert!(rt.find("search-form").is_none());
 

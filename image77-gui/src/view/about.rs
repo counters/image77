@@ -2,18 +2,20 @@
 
 use rune::tok::{self, type_};
 use rune::{El, Span, Tx, col, el, row, text, text_static};
-use rune_kit::{Button, Kit};
+use rune_kit::Button;
 
 use crate::app::{State, close_about};
+use crate::view::style::Style;
 
 const PROJECT_URL: &str = "https://github.com/counters/image77";
 
 /// Builds the about screen.
-pub fn about_screen(_s: &State, t: &tok::Theme, dark: bool) -> El {
-    let kit = Kit::neutral(dark);
+pub fn about_screen(_s: &State, style: &Style) -> El {
+    let t = &style.theme;
+    let kit = &style.kit;
     let back = el()
         .key("about-back")
-        .child(Button::new("Back").on_press(close_about).build(&kit));
+        .child(Button::new("Back").on_press(close_about).build(kit));
 
     let description = "Image77 is a native desktop image browser for Windows, macOS, and Linux. It combines a folder tree, a grid of thumbnails, and a fullscreen viewer with file details and EXIF metadata. Browsing and metadata parsing happen locally: no account or network connection is needed.";
     let license = "License: GNU Affero General Public License v3.0 (AGPL-3.0)";
@@ -23,7 +25,7 @@ pub fn about_screen(_s: &State, t: &tok::Theme, dark: bool) -> El {
             .on_press(|_: &mut State, tx: &mut Tx| {
                 let _ = tx.open_url(PROJECT_URL);
             })
-            .build(&kit),
+            .build(kit),
     );
 
     col()
@@ -33,7 +35,7 @@ pub fn about_screen(_s: &State, t: &tok::Theme, dark: bool) -> El {
         .min_h(0.0)
         .padding(tok::space::S6)
         .gap(tok::space::S3)
-        .fill(t.bg)
+        .fill(style.page())
         .on_escape(|s: &mut State, _| close_about(s))
         .child(
             row()

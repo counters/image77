@@ -32,6 +32,6 @@ pub(crate) use state::ExifRow;
 pub use state::{AuxScreen, PreviewEntry, State};
 pub(crate) use state::{HEADER_H, VIEWER_IMAGE_PADDING, VIEWER_PANEL_W, viewer_image_box};
 pub(crate) use tree_actions::{
-    collapse_tree_dir, expand_tree_dir, move_tree_selection, select_parent_tree_dir,
+    collapse_tree_dir, expand_tree_dir, move_tree_selection, open_tree_dir, select_parent_tree_dir,
     toggle_tree_dir,
 };

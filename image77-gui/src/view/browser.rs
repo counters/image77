@@ -1,25 +1,25 @@
 //! Folder browser screen: directory tree sidebar, thumbnail grid, and status bar.
 
-mod directory_tree;
+mod sidebar;
 mod status_bar;
 pub(crate) mod thumbnails;
 
-use rune::tok;
 use rune::{El, col, row};
 
 use crate::app::State;
+use crate::view::style::Style;
 
 /// Builds the folder browser screen for the current root folder.
-pub(crate) fn browser(s: &State, t: &tok::Theme, dark: bool, scale: f32, menu_layer: El) -> El {
-    let sidebar = directory_tree::directory_tree(s, t, dark, menu_layer);
-    let thumbnails = thumbnails::thumbnails(s, t, dark, scale);
-    let status = status_bar::status_bar(s, t, dark);
+pub(crate) fn browser(s: &State, style: &Style, scale: f32, menu: El) -> El {
+    let sidebar = sidebar::sidebar(s, style, menu);
+    let thumbnails = thumbnails::thumbnails(s, style, scale);
+    let status = status_bar::status_bar(s, style);
     col()
         .key("browser")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .fill(t.bg)
+        .fill(style.page())
         .child(
             row()
                 .key("browser-body")

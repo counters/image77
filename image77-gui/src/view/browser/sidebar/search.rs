@@ -5,17 +5,12 @@ use rune::{Color, Cursor, El, Tx, col, el, row, text, text_input, text_static};
 
 use crate::app::{State, decline_indexing, enable_indexing, submit_search, toggle_search_ai};
 use crate::view::components::error_color;
+use crate::view::style::Style;
 
 /// Builds the search tab content from the current session state.
-pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
-    let accent = tok::accent(0, dark);
-    let mut panel = col()
-        .key("search-panel")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(10.0)
-        .gap(10.0);
+pub(super) fn search(s: &State, style: &Style) -> El {
+    let accent = style.accent();
+    let mut panel = col().key("search-panel").w_full().padding(10.0).gap(10.0);
 
     if s.session.search_prompt_visible() {
         panel = panel
@@ -24,7 +19,7 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
                 text_static("Enable EXIF indexing?")
                     .key("indexing-consent-title")
                     .font(type_::SECTION)
-                    .color(t.text),
+                    .color(style.text()),
             )
             .child(
                 text_static(
@@ -32,7 +27,7 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
                 )
                 .key("indexing-consent-description")
                 .font(type_::BODY)
-                .color(t.text_secondary)
+                .color(style.muted())
                 .wrap(),
             )
             .child(
@@ -44,15 +39,13 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
                         "indexing-enable",
                         "Enable indexing",
                         enable_indexing,
-                        t,
-                        accent,
+                        style,
                     ))
                     .child(action_button(
                         "indexing-decline",
                         "Not now",
                         decline_indexing,
-                        t,
-                        accent,
+                        style,
                     )),
             );
         return panel;
@@ -67,8 +60,8 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
         .label_static("Camera make")
         .single_line()
         .w_full()
-        .color(t.text)
-        .placeholder("Camera make", t.text_secondary)
+        .color(style.text())
+        .placeholder("Camera make", style.muted())
         .on_edit(|state: &mut State| &mut state.search_make)
         .on_submit(submit_search);
     let model = text_input(&s.search_model, type_::BODY.lh(22.0))
@@ -76,8 +69,8 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
         .label_static("Camera model")
         .single_line()
         .w_full()
-        .color(t.text)
-        .placeholder("Camera model", t.text_secondary)
+        .color(style.text())
+        .placeholder("Camera model", style.muted())
         .on_edit(|state: &mut State| &mut state.search_model)
         .on_submit(submit_search);
 
@@ -87,11 +80,11 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
             text_static("Search indexed EXIF metadata")
                 .key("search-form-title")
                 .font(type_::SECTION)
-                .color(t.text),
+                .color(style.text()),
         )
         .child(make)
         .child(model)
-        .child(ai_filter(s.session.search_form.ai_generated, t, accent))
+        .child(ai_filter(s.session.search_form.ai_generated, style, accent))
         .child(
             el().key("search-submit")
                 .role("button")
@@ -122,7 +115,7 @@ pub(super) fn search(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .key("search-error")
                 .w_full()
                 .font(type_::LABEL)
-                .color(error_color(dark))
+                .color(error_color(style.dark))
                 .wrap(),
         );
     }
@@ -133,9 +126,9 @@ fn action_button(
     key: &'static str,
     label: &'static str,
     handler: impl Fn(&mut State) + 'static,
-    t: &tok::Theme,
-    accent: Color,
+    style: &Style,
 ) -> El {
+    let accent = style.accent();
     el().key(key)
         .role("button")
         .label_static(label)
@@ -146,25 +139,32 @@ fn action_button(
         .px(12.0)
         .py(7.0)
         .radius(tok::radius::MD)
-        .fill(t.control_track)
-        .hover_fill(t.hover)
-        .press_fill(t.press)
+        .fill(style.kit.c.bg_button_neutral)
+        .hover_fill(style.hover())
+        .press_fill(style.pressed())
         .focus_ring(3.0, 3.0, accent.alpha(0.45))
         .on_press(handler)
         .child(
             text_static(label)
                 .a11y_hidden()
                 .font(type_::LABEL)
-                .color(t.text),
+                .color(style.text()),
         )
 }
 
-fn ai_filter(checked: bool, t: &tok::Theme, accent: Color) -> El {
+fn ai_filter(checked: bool, style: &Style, accent: Color) -> El {
     let indicator = el()
         .size(16.0, 16.0)
         .radius(4.0)
         .fill(if checked { accent } else { Color::TRANSPARENT })
-        .border(1.5, if checked { accent } else { t.control_off })
+        .border(
+            1.5,
+            if checked {
+                accent
+            } else {
+                style.kit.c.border_strong
+            },
+        )
         .center()
         .a11y_hidden()
         .children(checked.then(|| {
@@ -190,6 +190,6 @@ fn ai_filter(checked: bool, t: &tok::Theme, accent: Color) -> El {
             text_static("AI-generated only")
                 .a11y_hidden()
                 .font(type_::BODY)
-                .color(t.text),
+                .color(style.text()),
         )
 }

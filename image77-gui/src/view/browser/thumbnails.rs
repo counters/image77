@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use rune::tok::{self, type_};
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text, text_static};
-use rune_kit::{Kit, ScrollBar, ScrollBarStyle};
+use rune_kit::ScrollBar;
 
 use crate::app::{State, hover_file, open_viewer, select_file};
 use crate::view::components::error_color;
+use crate::view::style::Style;
 use image77_core::directory::{ExtensionDisplay, FileKind, ImageFile, may_animate};
 use image77_core::tree::LoadState;
 
@@ -22,7 +23,9 @@ pub(crate) const THUMB_W: f32 = 140.0;
 pub(crate) const THUMB_H: f32 = 128.0;
 
 /// Builds the right-hand pane for the currently displayed collection.
-pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
+pub fn thumbnails(s: &State, style: &Style, scale: f32) -> El {
+    let t = &style.theme;
+    let dark = style.dark;
     let accent = tok::accent(0, dark);
     let mut pane = col()
         .key("thumbnails")
@@ -50,7 +53,7 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
         if files.is_empty() {
             return pane.child(centered_message("No matching images", t));
         }
-        return pane.child(thumbnail_grid(files.len(), t, dark, accent, scale));
+        return pane.child(thumbnail_grid(files.len(), style, accent, scale));
     }
 
     let Some(state) = s.current_state() else {
@@ -68,16 +71,16 @@ pub fn thumbnails(s: &State, t: &tok::Theme, dark: bool, scale: f32) -> El {
             if files.is_empty() {
                 pane = pane.child(centered_message("No images in this folder", t));
             } else {
-                pane = pane.child(thumbnail_grid(files.len(), t, dark, accent, scale));
+                pane = pane.child(thumbnail_grid(files.len(), style, accent, scale));
             }
         }
     }
     pane
 }
 
-fn thumbnail_grid(count: usize, t: &tok::Theme, dark: bool, accent: rune::Color, scale: f32) -> El {
-    let theme = *t;
-    let bar_style = ScrollBarStyle::from_kit(&Kit::neutral(dark)).always_visible();
+fn thumbnail_grid(count: usize, style: &Style, accent: rune::Color, scale: f32) -> El {
+    let theme = style.theme;
+    let bar_style = style.scroll_bar();
     col()
         .key("thumb-scroll")
         .w_full()
