@@ -1,9 +1,9 @@
-//! EXIF search tab, including indexing consent and the search form.
+//! EXIF search tab and the search form.
 
 use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, Tx, col, el, row, text, text_input, text_static};
+use rune::{Color, Cursor, El, Tx, col, el, text, text_input, text_static};
 
-use crate::app::{State, decline_indexing, enable_indexing, submit_search, toggle_search_ai};
+use crate::app::{State, submit_search, toggle_search_ai};
 use crate::view::components::error_color;
 use crate::view::style::Style;
 
@@ -11,45 +11,6 @@ use crate::view::style::Style;
 pub(super) fn search(s: &State, style: &Style) -> El {
     let accent = style.accent();
     let mut panel = col().key("search-panel").w_full().padding(10.0).gap(10.0);
-
-    if s.session.search_prompt_visible() {
-        panel = panel
-            .key("indexing-consent")
-            .child(
-                text_static("Enable EXIF indexing?")
-                    .key("indexing-consent-title")
-                    .font(type_::SECTION)
-                    .color(style.text()),
-            )
-            .child(
-                text_static(
-                    "Allow Image77 to read metadata in the background and index this folder recursively.",
-                )
-                .key("indexing-consent-description")
-                .font(type_::BODY)
-                .color(style.muted())
-                .wrap(),
-            )
-            .child(
-                row()
-                    .key("indexing-consent-actions")
-                    .w_full()
-                    .gap(8.0)
-                    .child(action_button(
-                        "indexing-enable",
-                        "Enable indexing",
-                        enable_indexing,
-                        style,
-                    ))
-                    .child(action_button(
-                        "indexing-decline",
-                        "Not now",
-                        decline_indexing,
-                        style,
-                    )),
-            );
-        return panel;
-    }
 
     if !s.session.search_form_visible() {
         return panel;
@@ -120,36 +81,6 @@ pub(super) fn search(s: &State, style: &Style) -> El {
         );
     }
     panel
-}
-
-fn action_button(
-    key: &'static str,
-    label: &'static str,
-    handler: impl Fn(&mut State) + 'static,
-    style: &Style,
-) -> El {
-    let accent = style.accent();
-    el().key(key)
-        .role("button")
-        .label_static(label)
-        .focusable(true)
-        .press_on_return()
-        .cursor(Cursor::Pointer)
-        .center()
-        .px(12.0)
-        .py(7.0)
-        .radius(tok::radius::MD)
-        .fill(style.kit.c.bg_button_neutral)
-        .hover_fill(style.hover())
-        .press_fill(style.pressed())
-        .focus_ring(3.0, 3.0, accent.alpha(0.45))
-        .on_press(handler)
-        .child(
-            text_static(label)
-                .a11y_hidden()
-                .font(type_::LABEL)
-                .color(style.text()),
-        )
 }
 
 fn ai_filter(checked: bool, style: &Style, accent: Color) -> El {

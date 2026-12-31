@@ -4,6 +4,7 @@ mod about;
 pub(crate) mod browser;
 mod components;
 mod header;
+mod indexing_consent;
 mod menu_layer;
 mod settings;
 mod start;
@@ -32,7 +33,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
 
     if s.aux_screen.is_none() && s.session.browser.selected.is_some() {
-        let (menu, layer) = menu_layer::menu_control(s, &style);
+        let (menu, mut layer) = menu_layer::menu_control(s, &style);
         let scale = cx.env().scale;
         let mut root = col()
             .key("app-root")
@@ -41,6 +42,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .min_h(0.0)
             .fill(style.page())
             .child(browser::browser(s, &style, scale, menu));
+        indexing_consent::dialog(s, &style, &mut layer);
         for overlay in layer {
             root = root.child(overlay);
         }

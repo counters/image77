@@ -1238,12 +1238,43 @@ fn search_consent_can_be_declined_or_enabled_and_is_persisted() {
     assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Search);
     assert!(rt.find("sidebar-search-scroll").is_some());
     assert!(rt.find("sidebar-tree-scroll").is_none());
-    assert!(rt.find("indexing-consent").is_some());
+    assert!(rt.find("indexing-consent-dialog").is_some());
     assert!(rt.find("search-form").is_none());
+    assert!(rt.elements().iter().any(|element| {
+        element.text.as_deref().is_some_and(|text| {
+            text.contains(&folder.path.to_string_lossy().into_owned())
+                && text.contains("indexed folders")
+                && text.contains("Settings")
+        })
+    }));
 
+    rt.pointer_down(4.0, 4.0);
+    rt.pointer_up(4.0, 4.0);
+    rt.frame(0.0);
+    assert!(rt.find("indexing-consent-dialog").is_some());
+    assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Search);
+
+    press_key(&mut rt, Key::Escape);
+    assert!(rt.find("indexing-consent-dialog").is_some());
+    assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Search);
+
+    tap(&mut rt, "close");
+    assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Tree);
+    assert!(rt.find("directory-tree").is_some());
+    assert!(rt.find("indexing-consent-dialog").is_none());
+    assert!(
+        database
+            .covering_index_root(&folder.path.to_string_lossy())
+            .unwrap()
+            .is_none()
+    );
+
+    tap(&mut rt, "sidebar-tab-search");
+    assert!(rt.find("indexing-consent-dialog").is_some());
     tap(&mut rt, "indexing-decline");
     assert_eq!(rt.state.session.sidebar_tab, SidebarTab::Tree);
     assert!(rt.find("directory-tree").is_some());
+    assert!(rt.find("indexing-consent-dialog").is_none());
     assert!(
         database
             .covering_index_root(&folder.path.to_string_lossy())
@@ -1260,7 +1291,7 @@ fn search_consent_can_be_declined_or_enabled_and_is_persisted() {
             .is_some()
     );
     assert!(rt.find("search-form").is_some());
-    assert!(rt.find("indexing-consent").is_none());
+    assert!(rt.find("indexing-consent-dialog").is_none());
     wait_until(&mut rt, |state| {
         state
             .session
