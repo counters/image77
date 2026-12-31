@@ -532,6 +532,35 @@ fn clicking_a_directory_opens_it_without_toggling_children() {
 }
 
 #[test]
+fn selecting_a_unicode_tree_directory_keeps_the_tree_layout_stable() {
+    let folder = TempFolder::new("tree-bold-layout");
+    let nested = folder.path.join("фото-с-длинным-названием");
+    std::fs::create_dir_all(&nested).unwrap();
+
+    let mut rt = runtime(true);
+    open_key_dialog(&mut rt, &folder.path);
+    rt.frame(0.0);
+    let row_before = rt
+        .find(&tree_row_key(&nested))
+        .expect("tree row is visible");
+    let tree_before = rt.find("directory-tree").expect("tree is visible");
+    let tabs_before = rt.find("sidebar-tabs").expect("tabs are visible");
+
+    tap(&mut rt, &tree_row_key(&nested));
+    wait_until(&mut rt, |state| {
+        state
+            .tree()
+            .and_then(|tree| tree.node(&nested))
+            .is_some_and(|node| node.state == LoadState::Loaded)
+    });
+    rt.frame(0.0);
+
+    assert_eq!(rt.find(&tree_row_key(&nested)), Some(row_before));
+    assert_eq!(rt.find("directory-tree"), Some(tree_before));
+    assert_eq!(rt.find("sidebar-tabs"), Some(tabs_before));
+}
+
+#[test]
 fn double_clicking_a_directory_toggles_its_children() {
     let folder = TempFolder::new("tree-toggle");
     let nested = folder.path.join("nested");

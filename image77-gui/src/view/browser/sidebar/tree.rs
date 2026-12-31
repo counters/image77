@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use image77_core::tree::Node;
 use rune::tok::{self, type_};
-use rune::{Color, Cursor, El, Key, Tx, col, el, row, text, text_static};
+use rune::{Color, Cursor, El, Key, Span, Tx, col, el, row, text, text_static};
 
 use crate::app::{
     State, collapse_tree_dir, expand_tree_dir, move_tree_selection, open_tree_dir,
@@ -44,6 +44,8 @@ fn focus_tree_row(tx: &mut Tx, key: &str) {
 
 fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) -> El {
     let accent = style.accent();
+    let hover_fill = accent.alpha(0.18);
+    let selected_fill = style.hover();
     let is_selected = selected == Some(entry.shared_path().as_ref());
     let has_children = entry.has_children();
     let indent = 8.0 + depth as f32 * 14.0;
@@ -73,7 +75,7 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
             .center()
             .radius(tok::radius::SM)
             .cursor(Cursor::Pointer)
-            .hover_fill(style.hover())
+            .hover_fill(hover_fill)
             .press_fill(style.pressed())
             .on_press(move |s: &mut State, tx: &mut Tx| {
                 tx.focus(arrow_focus_key.clone(), true);
@@ -84,6 +86,20 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
         el().size(18.0, 20.0).center().child(chevron_text)
     };
 
+    let mut name = text(entry.name_shared())
+        .grow(1.0)
+        .min_w(0.0)
+        .font(type_::BODY)
+        .color(if is_selected {
+            style.text()
+        } else {
+            style.muted()
+        })
+        .truncate();
+    if is_selected {
+        name = name.spans([Span::new(0, entry.name.len()).bold()]);
+    }
+
     let content = row()
         .grow(1.0)
         .min_w(0.0)
@@ -91,25 +107,14 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
         .center_y()
         .radius(tok::radius::SM)
         .cursor(Cursor::Pointer)
-        .hover_fill(style.hover())
+        .hover_fill(hover_fill)
         .press_fill(style.pressed())
         .on_press(move |s: &mut State, tx: &mut Tx| {
             tx.focus(focus_key.clone(), true);
             open_tree_dir(s, &open_path);
         })
         .on_double_press(move |s: &mut State| toggle_tree_dir(s, &double_path))
-        .child(
-            text(entry.name_shared())
-                .grow(1.0)
-                .min_w(0.0)
-                .font(type_::BODY)
-                .color(if is_selected {
-                    style.text()
-                } else {
-                    style.muted()
-                })
-                .truncate(),
-        );
+        .child(name);
 
     let mut item = row()
         .key(entry.widget_key())
@@ -121,11 +126,11 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
         .center_y()
         .radius(tok::radius::SM)
         .fill(if is_selected {
-            accent.alpha(0.18)
+            selected_fill
         } else {
             Color::TRANSPARENT
         })
-        .hover_fill(style.hover())
+        .hover_fill(hover_fill)
         .press_fill(style.pressed())
         .role("treeitem")
         .label(entry.name.clone())
@@ -172,9 +177,6 @@ fn tree_row(selected: Option<&Path>, entry: &Node, depth: usize, style: &Style) 
 
     if has_children {
         item = item.expanded(entry.expanded);
-    }
-    if is_selected {
-        item = item.border(1.0, accent.alpha(0.35));
     }
     item
 }
