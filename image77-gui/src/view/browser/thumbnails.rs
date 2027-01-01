@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use rune::tok::{self, type_};
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, col, el, text, text_static};
+use rune_kit::ScrollBar;
 
 use crate::app::{State, hover_file, open_viewer, select_file};
 use crate::view::components::error_color;
@@ -79,6 +80,7 @@ pub fn thumbnails(s: &State, style: &Style, scale: f32) -> El {
 
 fn thumbnail_grid(count: usize, style: &Style, accent: rune::Color, scale: f32) -> El {
     let theme = style.theme;
+    let bar_style = style.scroll_bar();
     col()
         .key("thumb-scroll")
         .w_full()
@@ -101,6 +103,7 @@ fn thumbnail_grid(count: usize, style: &Style, accent: rune::Color, scale: f32) 
                     move |s: &State, i| thumbnail_cell(s, i, &theme, accent, scale),
                 ),
         )
+        .scroll_bar_styled(bar_style)
 }
 
 fn centered_message(message: &'static str, t: &tok::Theme) -> El {

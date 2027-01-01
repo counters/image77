@@ -2,7 +2,7 @@
 
 use rune::Color;
 use rune::tok;
-use rune_kit::Kit;
+use rune_kit::{Kit, ScrollBarStyle};
 
 /// Resolved theme and component kit for one frame.
 pub(crate) struct Style {
@@ -19,6 +19,11 @@ impl Style {
             kit: Kit::neutral(dark),
             dark,
         }
+    }
+
+    /// Returns the styled always-visible scrollbar used by scrollable views.
+    pub(crate) fn scroll_bar(&self) -> ScrollBarStyle {
+        ScrollBarStyle::from_kit(&self.kit).always_visible()
     }
 
     /// Main page background from the shared `Kit` palette.
